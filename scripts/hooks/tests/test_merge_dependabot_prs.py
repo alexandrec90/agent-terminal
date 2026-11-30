@@ -407,8 +407,12 @@ ROUTE_SCOPES = {
     "pulls/*/merge": {("contents", "write"), ("pull-requests", "write")},
     # Starting the gate on what was just merged: `GITHUB_TOKEN`'s merge raises no `push`.
     "actions/workflows/*/dispatches": {("actions", "write")},
+    # Ending the gate of a PR the queue merged without it.
+    "actions/runs/*/cancel": {("actions", "write")},
     # Deleting a merged PR's head, so a checkout on it reads as spent.
     "git/refs/heads/*": {("contents", "write")},
+    # Labelling a money PR `automerge` when it asks for its gate (`request_gate`).
+    "issues/*/labels": {("issues", "write")},
 }
 
 # GitHub's own ordering. `write` implies `read`; an unlisted scope is `none`.
@@ -553,7 +557,58 @@ def test_merge_now_merges_with_no_gate_at_all(tmp_path):
     run = FakeRun(world(prs=[merge_now()], gate=""))
     assert in_the_queue(run, tmp_path) == 0
     assert merged_numbers(run) == [15]
-    assert not any("actions/runs" in arg for call in run.calls for arg in call), run.calls
+    assert not gate_read_before_the_merge(run), run.calls
+
+
+def gate_read_before_the_merge(run: FakeRun) -> bool:
+    """Whether any run was asked after while the PR was still open. After, the queue
+    looks for the PR's own gate, to cancel it."""
+    at = next(i for i, call in enumerate(run.calls) if "PUT" in call)
+    return any("actions/runs" in arg for call in run.calls[:at] for arg in call)
+
+
+def gate_runs(*entries: dict) -> dict:
+    return {"workflow_runs": [{"name": "PR Gate", "event": "pull_request", **e} for e in entries]}
+
+
+def cancelled(run: FakeRun) -> list[str]:
+    paths = [arg for call in run.calls for arg in call if arg.endswith("/cancel")]
+    return [path.split("/")[-2] for path in paths]
+
+
+def test_the_gate_of_a_pr_that_did_not_wait_for_it_is_cancelled(tmp_path):
+    """The merge is gated on the default branch, so the PR's own run is the same work
+    twice, on a runner the one verdict that counts is waiting for."""
+    routes = world(prs=[merge_now()])
+    routes["actions/runs"] = gate_runs(
+        {"id": 1, "status": "in_progress"},
+        {"id": 2, "status": "queued"},
+        {"id": 3, "status": "completed"},
+        {"id": 4, "status": "in_progress", "event": "workflow_dispatch"},
+        {"id": 5, "status": "in_progress", "name": "Auto-merge"},
+    )
+    run = FakeRun(routes)
+    assert in_the_queue(run, tmp_path) == 0
+    assert cancelled(run) == ["1", "2"]
+
+
+def test_outside_the_queue_no_gate_is_cancelled():
+    routes = world()
+    routes["actions/runs"]["workflow_runs"].append(
+        {"name": "PR Gate", "event": "pull_request", "id": 9, "status": "in_progress"}
+    )
+    run = FakeRun(routes)
+    assert merger.main(env(), run) == 0
+    assert merged_numbers(run) == [15] and cancelled(run) == []
+
+
+def test_a_gate_that_cannot_be_cancelled_costs_the_merge_nothing(tmp_path, capsys):
+    routes = world(prs=[merge_now()])
+    run = FakeRun(routes, fail={"actions/runs?": (1, "HTTP 503")})
+    assert in_the_queue(run, tmp_path) == 0
+    assert merged_numbers(run) == [15]
+    assert "Could not cancel PR Gate" in capsys.readouterr().out
+    merger.cancel_gate(REPO, {}, run)  # a PR with no head: nothing to look for
 
 
 def test_merge_now_outside_the_queue_job_merges_nothing(tmp_path):
@@ -627,7 +682,7 @@ def test_an_unlabelled_pr_merges_with_no_gate_in_a_direct_project(tmp_path):
     run = FakeRun(world(prs=[shipped()], gate=""))
     assert in_the_queue(run, tmp_path) == 0
     assert merged_numbers(run) == [15]
-    assert not any("actions/runs" in arg for call in run.calls for arg in call), run.calls
+    assert not gate_read_before_the_merge(run), run.calls
 
 
 def test_an_unlabelled_pr_waits_in_a_gated_project(tmp_path):
@@ -701,6 +756,48 @@ def test_a_pr_touching_money_still_merges_itself_once_green(tmp_path, opened):
     run = FakeRun(files_world(paths, prs=[opened()], gate="success"))
     assert guarded_queue(run, tmp_path) == 0
     assert merged_numbers(run) == [15]
+
+
+def label_calls(run: FakeRun) -> list[list[str]]:
+    return [call for call in run.calls if any("/labels" in arg for arg in call)]
+
+
+@pytest.mark.parametrize("opened", [shipped, merge_now], ids=["unlabelled", "merge-now"])
+def test_a_money_pr_with_no_gate_run_asks_for_one(tmp_path, opened):
+    """The PR gate skips a PR it cannot see waits (`sync-devkit.PR_GATE_RUNS_IF` cannot
+    read `[delivery] guarded`), so a money PR opened unlabelled would wait for a gate
+    nothing starts. The queue labels it and starts the gate on its branch."""
+    head = {"sha": SHA, "ref": "agent/orders-1126", "repo": HERE}
+    run = FakeRun(files_world(["src/app/execution/broker.py"], prs=[opened(head=head)]))
+    assert guarded_queue(run, tmp_path) == 0
+    assert merged_numbers(run) == []
+    assert [call[-1] for call in label_calls(run)] == ["labels[]=automerge"]
+    assert f"repos/{REPO}/issues/15/labels" in label_calls(run)[0]
+    assert [call[-1] for call in dispatches(run)] == ["ref=agent/orders-1126"]
+
+
+def test_a_money_pr_already_labelled_automerge_is_not_asked_for_twice(tmp_path):
+    """The label is what the request is made once by: the next drain leaves it be."""
+    labels = [{"name": "automerge"}]
+    head = {"sha": SHA, "ref": "agent/orders-1126", "repo": HERE}
+    opened = shipped(labels=labels, head=head)
+    run = FakeRun(files_world(["src/app/execution/broker.py"], prs=[opened]))
+    assert guarded_queue(run, tmp_path) == 0
+    assert merged_numbers(run) == []
+    assert label_calls(run) == [] and dispatches(run) == []
+
+
+def test_a_refused_label_is_said_and_starts_no_gate():
+    run = FakeRun(fail={"/labels": (1, "HTTP 403")})
+    said = merger.request_gate(REPO, shipped(), run)
+    assert said.startswith("could not label it automerge") and "HTTP 403" in said
+    assert dispatches(run) == []
+
+
+def test_a_pr_with_no_head_branch_is_labelled_and_said_so():
+    run = FakeRun()
+    said = merger.request_gate(REPO, shipped(head={"sha": SHA}), run)
+    assert "no head branch" in said and dispatches(run) == []
 
 
 def test_a_pr_beside_the_money_merges_with_no_gate(tmp_path):
@@ -1101,3 +1198,16 @@ def test_green_catches_up_on_the_schedule_with_no_run_to_name_the_commit():
     assert "github.event_name == 'schedule' ||" in condition
     assert "CATCH_UP: ${{ github.event_name == 'schedule' }}" in job
     assert "RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}" in job
+
+
+def test_unready_refuses_every_route_before_the_gate_is_asked():
+    ready = {"mergeable": True}
+    assert merger.unready(ready, [merger.AUTOMERGE_LABEL], False) == ""
+    assert merger.unready(ready, [], True) == "", "a queue PR that ships unlabelled"
+    assert merger.unready(ready, [], False).startswith("not labelled")
+    assert merger.unready({**ready, "draft": True}, [merger.AUTOMERGE_LABEL], False) == (
+        "still a draft"
+    )
+    assert merger.unready({"mergeable": None}, [], True) == "not known-mergeable (undecided)"
+    conflict = {"mergeable": False, "mergeable_state": "dirty"}
+    assert merger.unready(conflict, [], True) == "not known-mergeable (dirty)"

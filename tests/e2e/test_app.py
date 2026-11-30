@@ -498,6 +498,80 @@ def test_closing_a_group_asks_then_closes_every_session_in_it(tmp_path):
     scenario(tmp_path, body)
 
 
+async def type_filter(window: Window, text: str) -> None:
+    """Type into the sidebar's filter box: each keystroke is an `input` event, no Enter."""
+    await window.js(
+        "(() => { const box = document.getElementById('sidebar-filter');"
+        f"box.value = {json.dumps(text)};"
+        "box.dispatchEvent(new Event('input', {bubbles: true})); })()"
+    )
+
+
+GROUP_NAMES = "[...document.querySelectorAll('.group')].map(g => g.dataset.project)"
+
+
+def test_the_filter_box_narrows_the_sidebar_as_the_user_types(tmp_path):
+    async def body(_app: App, window: Window) -> None:
+        await open_tab(window, "alpha")
+        await open_tab(window, "beta")
+        assert await window.js(GROUP_NAMES) == ["alpha", "beta"]
+        await window.click('[data-project="alpha"] .group-head')
+        await window.wait("!!document.querySelector('.group.folded')", "alpha to fold")
+
+        await type_filter(window, " ALP")
+        assert await window.js(GROUP_NAMES) == ["alpha"]
+        marks = "[...document.querySelectorAll('#groups mark')].map(m => m.textContent)"
+        assert await window.js(marks) == ["alp"]
+        assert await window.js("document.querySelector('.group-name').textContent") == "alpha"
+        # A folded group opens while the filter shows it.
+        assert await window.js("document.querySelectorAll('.group .tab').length") == 1
+
+        await type_filter(window, "nothing-like-this")
+        assert await window.js(GROUP_NAMES) == []
+        assert "nothing-like-this" in await window.js(
+            "document.getElementById('no-matches').textContent"
+        )
+
+        await window.js(
+            "document.getElementById('sidebar-filter').dispatchEvent("
+            "new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))"
+        )
+        assert await window.js("document.getElementById('sidebar-filter').value") == ""
+        assert await window.js(GROUP_NAMES) == ["alpha", "beta"]
+
+    scenario(tmp_path, body)
+
+
+def test_the_filter_keeps_a_named_group_whole_and_others_to_their_matches(tmp_path):
+    async def body(_app: App, window: Window) -> None:
+        result = await window.js(
+            "import('./sidebar.js').then(m => {"
+            " const tab = (id, title) => ({id, title, agent: 'claude'});"
+            " const entries = ["
+            "  {path: 'a', name: 'agent-terminal', tabs: [tab(1, 'Fix bug')], prs: []},"
+            "  {path: 'b', name: 'devkit', tabs: [tab(2, 'Agent rules'), tab(3, 'Docs')],"
+            "   prs: [{title: 'Teach the agent'}, {title: 'Other'}]},"
+            "  {path: 'c', name: 'notes', tabs: [tab(4, 'Shopping')], prs: []},"
+            "  {path: 'd', name: 'untitled', tabs: [{id: 5, title: '', agent: 'codex'}], prs: []},"
+            " ];"
+            " const shape = (q) => m.filterGroups(entries, q).map(e =>"
+            "  [e.name, e.tabs.map(t => t.id), e.prs.map(p => p.title)]);"
+            " return {agent: shape('Agent'), blank: shape('   ').length, codex: shape('codex'),"
+            "  ranges: m.matchRanges('aXaxA', 'a'), none: m.matchRanges('abc', '')}; })"
+        )
+        assert result["agent"] == [
+            ["agent-terminal", [1], []],
+            ["devkit", [2], ["Teach the agent"]],
+        ]
+        assert result["blank"] == 4
+        # A tab with no title is matched by the agent name it shows instead.
+        assert result["codex"] == [["untitled", [5], []]]
+        assert result["ranges"] == [[0, 1], [2, 3], [4, 5]]
+        assert result["none"] == []
+
+    scenario(tmp_path, body)
+
+
 def test_a_repository_on_github_can_be_cloned_from_the_dialog(tmp_path):
     async def body(app: App, window: Window) -> None:
         records = [

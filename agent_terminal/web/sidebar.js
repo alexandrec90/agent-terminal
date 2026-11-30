@@ -220,6 +220,60 @@ function statusWord(tab) {
   return ATTENTION_TEXT[tab.attention] ?? STATUS_TEXT[tab.status];
 }
 
+// ---- Filtering ----
+//
+// The box under the meters narrows the sidebar as the user types. A group whose name
+// matches shows whole; any other shows only its tabs and PRs whose titles match, and goes
+// when none does. Matching ignores case and the box's outer spaces.
+
+export function needleOf(query) {
+  return (query ?? "").trim().toLowerCase();
+}
+
+function tabName(tab) {
+  return tab.title || tab.agent;
+}
+
+export function filterGroups(entries, query) {
+  const needle = needleOf(query);
+  if (!needle) return entries;
+  const has = (text) => text.toLowerCase().includes(needle);
+  return entries.flatMap((entry) => {
+    if (has(entry.name)) return [entry];
+    const tabs = entry.tabs.filter((tab) => has(tabName(tab)));
+    const prs = entry.prs.filter((pr) => has(pr.title));
+    return tabs.length || prs.length ? [{ ...entry, tabs, prs }] : [];
+  });
+}
+
+// Every `[start, end)` where `needle` (already lowercased) occurs in `text`, ignoring
+// case, left to right and never overlapping.
+export function matchRanges(text, needle) {
+  const ranges = [];
+  if (!needle) return ranges;
+  const lower = text.toLowerCase();
+  let at = lower.indexOf(needle);
+  while (at >= 0) {
+    ranges.push([at, at + needle.length]);
+    at = lower.indexOf(needle, at + needle.length);
+  }
+  return ranges;
+}
+
+// `span(className, text)` with each match of `needle` in a <mark>.
+function marked(className, text, needle) {
+  const element = span(className, "");
+  let from = 0;
+  for (const [start, end] of matchRanges(text, needle)) {
+    const mark = document.createElement("mark");
+    mark.textContent = text.slice(start, end);
+    element.append(text.slice(from, start), mark);
+    from = end;
+  }
+  element.append(text.slice(from));
+  return element;
+}
+
 // When a usage limit resets, in the user's own clock: "resets 7:30 PM", with the day
 // when it is not today's. Both times are in epoch seconds.
 export function resetText(until, now) {
@@ -326,18 +380,22 @@ function tabChips(tab, actions) {
   return chips;
 }
 
-function renderTab(tab, groupTabs, activeId, actions) {
+function renderTab(tab, groupTabs, view, actions) {
   const row = document.createElement("div");
-  row.className = tabClasses(tab, activeId);
+  row.className = tabClasses(tab, view.activeId);
   row.dataset.id = tab.id;
-  row.title = "Right-click to mark for later; drag to reorder";
+  // A filtered group shows only some of its tabs: a drop among them could not say where.
+  const needle = needleOf(view.filter);
+  row.title = needle
+    ? "Right-click to mark for later"
+    : "Right-click to mark for later; drag to reorder";
   if (tab.status === "asleep") row.title = `Asleep to save memory: click to resume\n${row.title}`;
   if (tab.limited_until) row.title = `${limitHint(tab)}\n${row.title}`;
-  draggableTab(row, tab, groupTabs, actions);
+  if (!needle) draggableTab(row, tab, groupTabs, actions);
 
   const main = span("tab-main", "");
   const line = span("tab-line", "");
-  line.append(fullOnHover(span("tab-title", tab.title || tab.agent)), timeLabel(tab));
+  line.append(fullOnHover(marked("tab-title", tabName(tab), needle)), timeLabel(tab));
   main.append(line, span("tab-meta", tabMeta(tab)));
   const chips = tabChips(tab, actions);
   if (chips.length) {
@@ -375,14 +433,15 @@ function prMeta(pr) {
   return parts.join(" · ");
 }
 
-function renderPr(pr, reviewing, actions) {
+function renderPr(pr, view, actions) {
   const row = document.createElement("div");
+  const { reviewing } = view;
   const selected = reviewing?.repo === pr.repo && reviewing?.number === pr.number;
   row.className = `tab pr-row checks-${pr.checks}${selected ? " active" : ""}`;
   row.dataset.pr = pr.number;
   row.title = pr.title;
   const main = span("tab-main", "");
-  main.append(span("tab-title", pr.title), span("tab-meta", prMeta(pr)));
+  main.append(marked("tab-title", pr.title, needleOf(view.filter)), span("tab-meta", prMeta(pr)));
   row.append(stateMark("pr-open"), main);
   row.addEventListener("click", () => actions.review(pr));
   return row;
@@ -439,7 +498,7 @@ export function foldable(entry) {
   return entry.tabs.length > 0 || entry.prs.length > 0;
 }
 
-function renderHead(entry, folded, actions, today) {
+function renderHead(entry, folded, actions, view) {
   const head = document.createElement("div");
   head.className = "group-head";
   head.title = `${entry.path}\nDrag to reorder`;
@@ -455,8 +514,8 @@ function renderHead(entry, folded, actions, today) {
     head.classList.add("empty");
     fold.classList.add("empty");
   }
-  head.append(fold, span("group-name", entry.name));
-  const badge = todayBadge(entry.name, today);
+  head.append(fold, marked("group-name", entry.name, needleOf(view.filter)));
+  const badge = todayBadge(entry.name, view.today);
   if (badge) head.append(badge);
   if (folded) head.append(foldedSummary(entry));
   const closeLabel = entry.tabs.length
@@ -471,20 +530,28 @@ function renderHead(entry, folded, actions, today) {
 
 function renderGroup(entry, paths, view, actions) {
   const section = document.createElement("section");
-  const folded = foldable(entry) && view.folded.has(entry.path);
+  // A match is never hidden in a folded group: filtering opens every group it shows.
+  const folded = !needleOf(view.filter) && foldable(entry) && view.folded.has(entry.path);
   section.className = folded ? "group folded" : "group";
   section.dataset.project = entry.name;
   section.dataset.path = entry.path;
-  const head = renderHead(entry, folded, actions, view.today);
+  const head = renderHead(entry, folded, actions, view);
   draggableGroup(section, head, entry, paths, actions);
   section.append(head);
   if (!folded) {
     section.append(
-      ...entry.tabs.map((tab) => renderTab(tab, entry.tabs, view.activeId, actions)),
-      ...entry.prs.map((pr) => renderPr(pr, view.reviewing, actions)),
+      ...entry.tabs.map((tab) => renderTab(tab, entry.tabs, view, actions)),
+      ...entry.prs.map((pr) => renderPr(pr, view, actions)),
     );
   }
   return section;
+}
+
+function noMatches(query) {
+  const note = document.createElement("p");
+  note.id = "no-matches";
+  note.textContent = `Nothing matches "${query.trim()}"`;
+  return note;
 }
 
 // A hidden group stays hidden only while it holds nothing but PRs: a session opened there
@@ -497,12 +564,19 @@ export function visibleGroups(tabs, prs, hidden, order = [], kept = []) {
 
 // `view` says what is on stage: the active tab, any PR being reviewed over it, which groups
 // are folded (a Set of paths), which are hidden, and which are kept with no tab
-// (`{path, name}` each), and `today(name)`, a project's counts for today. `order` is how
-// the user arranged them.
+// (`{path, name}` each), `today(name)`, a project's counts for today, and `filter`, what
+// the user typed in the filter box. `order` is how the user arranged them.
 export function renderSidebar(container, tabs, prs, view, actions, order = []) {
   const scroll = container.scrollTop;
   const entries = visibleGroups(tabs, prs, view.hidden, order, view.kept ?? []);
+  // Every group's path, shown or not, so a group dragged while filtering keeps the rest
+  // where they were.
   const paths = entries.map((entry) => entry.path);
-  container.replaceChildren(...entries.map((entry) => renderGroup(entry, paths, view, actions)));
+  const shown = filterGroups(entries, view.filter);
+  const children = shown.map((entry) => renderGroup(entry, paths, view, actions));
+  if (!shown.length && entries.length && needleOf(view.filter)) {
+    children.push(noMatches(view.filter));
+  }
+  container.replaceChildren(...children);
   container.scrollTop = scroll;
 }

@@ -13,6 +13,7 @@ import { Terminals } from "./terminals.js";
 
 const groups = document.getElementById("groups");
 const empty = document.getElementById("empty");
+const filterBox = document.getElementById("sidebar-filter");
 
 let tabs = [];
 let prs = [];
@@ -149,6 +150,7 @@ function render() {
     hidden,
     kept,
     today: (name) => productivity.today(name),
+    filter: filterBox.value,
   };
   renderSidebar(groups, tabs, prs, view, actions, groupOrder);
   review.setLinkedTab(linkedTab());
@@ -248,6 +250,16 @@ window.__agentTerminal = {
 };
 
 setInterval(() => refreshTimes(groups), TIME_REFRESH_MS);
+
+// Narrows the sidebar on every keystroke; Esc empties the box and goes back to the terminal.
+filterBox.addEventListener("input", () => render());
+filterBox.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  event.preventDefault();
+  filterBox.value = "";
+  render();
+  terminals.focusActive();
+});
 
 document.getElementById("new-group").addEventListener("click", () => dialog.open());
 document.getElementById("empty-new").addEventListener("click", () => dialog.open());

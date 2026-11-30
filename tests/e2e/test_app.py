@@ -698,10 +698,20 @@ def test_a_session_can_be_scoped_to_any_folder(tmp_path):
     async def body(app: App, window: Window) -> None:
         elsewhere = tmp_path / "projects" / "beta" / "deep" / "inside"
         elsewhere.mkdir(parents=True)
-        await window.choose_path(tmp_path / "nowhere")
+        worktree_off = (
+            "(({disabled, checked}) => disabled && !checked)(document.getElementById('worktree'))"
+        )
+        # No folder chosen yet is no repository: the worktree box waits for one.
+        await window.click("#new-group")
+        assert await window.js(worktree_off) is True
+
+        await window.type_path(str(tmp_path / "nowhere"))
         await window.wait("!document.getElementById('folder-notes').hidden", "a warning")
         assert "doesn't exist" in await window.notes()
         assert await window.js("document.getElementById('new-tab-start').disabled") is True
+        assert await window.js(worktree_off) is True
+        # A missing folder is told apart from one that only needs git set up.
+        assert await window.js("document.getElementById('prepare-worktree').hidden") is True
 
         await window.type_path(str(elsewhere))
         await window.start_session()

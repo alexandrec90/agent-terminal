@@ -20,6 +20,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
 import secrets
 import sys
 import time
@@ -57,14 +58,83 @@ LINGER_SECONDS = 300.0
 ORPHAN_SECONDS = 3600.0
 
 
+# The DEC private modes a replay must not lose, each with the value a new terminal has.
+# A TUI sets them once, when it starts: past the backlog's limit that output is gone,
+# and a fresh xterm would paint a fullscreen agent onto its normal screen, with a
+# scrollback, the wheel scrolling that instead of the agent, and arrow keys in the
+# wrong encoding. The alternate screens come first, as entering one is a screen change.
+TERMINAL_MODES = {
+    1049: False,  # alternate screen, cursor saved
+    1047: False,  # alternate screen
+    47: False,  # alternate screen, the oldest spelling
+    1: False,  # application cursor keys
+    25: True,  # cursor shown
+    9: False,  # mouse: press only
+    1000: False,  # mouse: press and release
+    1002: False,  # mouse: drag too
+    1003: False,  # mouse: all motion
+    1004: False,  # focus in and out
+    1005: False,  # mouse encoding: UTF-8
+    1006: False,  # mouse encoding: SGR
+    1015: False,  # mouse encoding: urxvt
+    2004: False,  # bracketed paste
+}
+# `ESC [ ? Pm h|l`, or RIS (`ESC c`), which puts every mode back as a new terminal has it.
+_MODE_CHANGE = re.compile(r"\x1b(?:\[\?([0-9;]*)([hl])|c)")
+# A chunk can end partway through one; the rest begins the next.
+_UNFINISHED = re.compile(r"\x1b(?:\[(?:\?[0-9;]*)?)?")
+_UNFINISHED_MAX = 32
+
+
+class TerminalModes:
+    """What a stretch of output, fed in order, leaves `TERMINAL_MODES` set to."""
+
+    def __init__(self) -> None:
+        self._changed: dict[int, bool] = {}
+        self._carry = ""
+
+    def feed(self, text: str) -> None:
+        text = self._carry + text
+        self._carry = ""
+        tail = text.rfind("\x1b", max(len(text) - _UNFINISHED_MAX, 0))
+        if tail >= 0 and _UNFINISHED.fullmatch(text, tail):
+            self._carry = text[tail:]
+            text = text[:tail]
+        for match in _MODE_CHANGE.finditer(text):
+            params, final = match.groups()
+            if final is None:
+                self._changed.clear()
+                continue
+            for param in params.split(";"):
+                if param.isdigit() and int(param) in TERMINAL_MODES:
+                    self._changed[int(param)] = final == "h"
+
+    def restore(self) -> str:
+        """The sequences that bring a new terminal to these modes: empty for one that
+        already is."""
+        out = []
+        for mode, default in TERMINAL_MODES.items():
+            value = self._changed.get(mode, default)
+            if value != default:
+                out.append(f"\x1b[?{mode}{'h' if value else 'l'}")
+        return "".join(out)
+
+
 class Backlog:
     """The most recent output of one process, and where it ends in all it ever wrote."""
 
-    def __init__(self, limit: int = BACKLOG_CHARS) -> None:
-        self._limit = limit
+    def __init__(self, limit: int | None = None) -> None:
+        self._limit = BACKLOG_CHARS if limit is None else limit
         self._chunks: deque[str] = deque()
         self._size = 0
         self.end = 0
+        # What the dropped output had set, which the held output assumes.
+        self._dropped = TerminalModes()
+
+    def modes(self) -> str:
+        """The sequences to send a new terminal before `since(0)`, standing in for the
+        mode changes in the output dropped from its front."""
+        return self._dropped.restore()
 
     @property
     def start(self) -> int:
@@ -74,15 +144,20 @@ class Backlog:
     def add(self, text: str) -> None:
         """Hold a chunk, dropping the oldest beyond the limit."""
         if len(text) > self._limit:
+            for dropped in self._chunks:
+                self._dropped.feed(dropped)
             self._chunks.clear()
             self._size = 0
-            self.end += len(text) - self._limit
-            text = text[-self._limit :]
+            cut = len(text) - self._limit
+            self._dropped.feed(text[:cut])
+            self.end += cut
+            text = text[cut:]
         self._chunks.append(text)
         self._size += len(text)
         self.end += len(text)
         while self._size > self._limit:
             dropped = self._chunks.popleft()
+            self._dropped.feed(dropped)
             self._size -= len(dropped)
 
     def since(self, offset: int) -> str:
@@ -271,6 +346,7 @@ class SessionHost:
         self._reply(
             message,
             screen=hosted.backlog.since(0),
+            modes=hosted.backlog.modes(),
             start=hosted.backlog.start,
             end=hosted.backlog.end,
             state=hosted.state,

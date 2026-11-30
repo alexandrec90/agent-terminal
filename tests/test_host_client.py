@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from fake_pty import Spawner
 
+from agent_terminal import host as host_module
 from agent_terminal import host_client as module
 from agent_terminal.host import SessionHost
 from agent_terminal.host_client import (
@@ -181,6 +182,33 @@ async def test_the_next_app_takes_over_where_this_one_left(rig):
     await until(lambda: process.written, "input to the adopted process")
     assert process.written == ["y"]
     assert ends.exits == [], "a detach is not an exit"
+
+
+def test_a_replay_past_the_backlog_keeps_the_alternate_screen(tmp_path, monkeypatch):
+    """The bug: a long-running fullscreen agent, adopted by a restarted app, replayed onto
+    xterm's normal screen, as the output that entered the alternate one was dropped."""
+    monkeypatch.setattr(host_module, "BACKLOG_CHARS", 20)
+
+    @run
+    async def body(rig):
+        first = rig.app()
+        await first.connect()
+        ends = Ends()
+        await started(first, ends)
+        process = rig.spawner.processes[0]
+        process.reads.put("\x1b[?1049h\x1b[?1000h")
+        await ends.next_output()
+        process.reads.put("a" * 20)
+        await ends.next_output()
+        await first.detach()
+
+        second = rig.app()
+        await second.connect()
+        survivor = (await second.survivors())["t1"]
+        assert survivor.screen == "\x1b[?1049h\x1b[?1000h" + "a" * 20
+        assert survivor.unread == "a" * 20, "the restored modes are not output to scan"
+
+    body(tmp_path)
 
 
 @run

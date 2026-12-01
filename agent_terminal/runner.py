@@ -340,6 +340,9 @@ class TabRunner:
         if state == attention.BLOCKED:
             return
         live.awaiting_trust = False
+        if live.tab.attention == attention.NEEDS_INPUT:
+            # The flag was the trust screen's, and the user has just answered it.
+            live.tab.attention = attention.NO_ATTENTION
         if not live.worktree_after_trust:
             return
         live.worktree_after_trust = False

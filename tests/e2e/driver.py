@@ -36,6 +36,15 @@ GIT_IDENTITY = {
 }
 
 
+def truthy(expression: str) -> str:
+    """`expression` wrapped to be judged in the page: `{ok, value}`, with an element,
+    which cannot come back by value, sent as `true`."""
+    return (
+        f"(async () => {{ const value = await ({expression});"
+        " return { ok: Boolean(value), value: value instanceof Node ? true : value }; })()"
+    )
+
+
 def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -117,12 +126,13 @@ class Window:
         return result["result"].get("value")
 
     async def wait(self, expression: str, what: str) -> Any:
-        """Poll a page expression until it is truthy."""
+        """Poll a page expression until it is truthy, as the page judges it: an element
+        comes back by value as `{}`, which Python would read as falsy."""
         deadline = time.monotonic() + WAIT_SECONDS
         while time.monotonic() < deadline:
-            value = await self.js(expression)
-            if value:
-                return value
+            answer = await self.js(truthy(expression))
+            if answer and answer["ok"]:
+                return answer["value"]
             await asyncio.sleep(POLL_SECONDS)
         raise AssertionError(f"timed out waiting for {what}: {expression}")
 

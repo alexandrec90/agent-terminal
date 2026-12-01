@@ -2,7 +2,17 @@
 
 from __future__ import annotations
 
-from driver import LOG_TAIL_LINES, no_window, tail
+from driver import LOG_TAIL_LINES, no_window, tail, truthy
+
+
+def test_truthy_judges_the_expression_in_the_page():
+    wrapped = truthy("document.querySelector('#x')")
+    assert "await (document.querySelector('#x'))" in wrapped
+    assert "ok: Boolean(value)" in wrapped
+
+
+def test_truthy_sends_an_element_as_true_since_it_cannot_come_back_by_value():
+    assert "value instanceof Node ? true : value" in truthy("x")
 
 
 def test_no_window_names_what_the_port_said_and_each_logs_tail(tmp_path):

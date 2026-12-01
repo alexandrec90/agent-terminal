@@ -1393,6 +1393,31 @@ async def test_accepting_after_the_trust_screen_reported_itself_loops_back(rig):
 
 
 @run
+async def test_answering_the_trust_screen_clears_the_flag_it_raised(rig):
+    """The screen's `blocked` flags the tab as waiting on the user; once they answer,
+    the flag was the screen's and goes with it, rather than outliving the relaunch."""
+    rig.make_repository()
+    distrust(rig)
+    await rig.hello()
+    tab = await rig.create(worktree=True)
+    await rig.output(tab["id"], status(TRUST_SCREEN))
+    assert rig.tabs()[0]["attention"] == NEEDS_INPUT
+    await rig.output(tab["id"], status("idle"))
+    await settle(lambda: len(rig.processes) == 2)
+    assert rig.tabs()[0]["attention"] == ""
+
+
+@run
+async def test_a_plain_tab_answering_trust_clears_the_flag_it_raised(rig):
+    distrust(rig)
+    await rig.hello()
+    tab = await rig.create()
+    await rig.output(tab["id"], status(TRUST_SCREEN))
+    await rig.output(tab["id"], status("idle"))
+    assert rig.tabs()[0]["attention"] == ""
+
+
+@run
 async def test_declining_after_the_trust_screen_reported_itself_stays_put(rig):
     rig.make_repository()
     distrust(rig)

@@ -398,8 +398,11 @@ class HostSessions:
 
     async def _start_host(self, build: str) -> HostConnection:
         path = self._settings.host_address_file_for(build)
+        # What was published before the launch: a host quick enough to publish before
+        # `launch` returns would otherwise be taken for the old one and never accepted.
+        old = read_address(path)
         await self._loop.run_in_executor(None, self._launch, self._settings, build)
-        fresh = await self._new_address(path, read_address(path))
+        fresh = await self._new_address(path, old)
         connection = HostConnection(self._loop)
         await connection.open(fresh, self._connect_seconds)
         return connection

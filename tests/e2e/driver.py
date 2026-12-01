@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import ctypes
+import hashlib
 import json
 import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from collections.abc import Callable
@@ -27,6 +29,11 @@ FAKE_AGENT = Path(__file__).with_name("fake-agent.ps1")
 FAKE_GH = Path(__file__).with_name("fake-gh.cmd")
 WM_CLOSE = 0x0010
 WAIT_SECONDS = 25.0
+# The first window a run opens: WebView2's first start on a freshly imaged runner. On
+# a34f92d (run 46768859268) the first two launches of the run never showed a window in
+# 25 s each, one with the DevTools port silent and one at `about:blank`, and the next 51,
+# each with a profile of its own, appeared in seconds: the cost is the runtime's, once.
+COLD_START_SECONDS = 90.0
 POLL_SECONDS = 0.1
 GIT_IDENTITY = {
     "GIT_AUTHOR_NAME": "Test",
@@ -34,15 +41,76 @@ GIT_IDENTITY = {
     "GIT_COMMITTER_NAME": "Test",
     "GIT_COMMITTER_EMAIL": "test@example.com",
 }
+# Where each run's fake Claude home sits: straight under the system temp directory.
+CLAUDE_HOMES = "at-ch"
 
 
-def truthy(expression: str) -> str:
-    """`expression` wrapped to be judged in the page: `{ok, value}`, with an element,
-    which cannot come back by value, sent as `true`."""
-    return (
-        f"(async () => {{ const value = await ({expression});"
-        " return { ok: Boolean(value), value: value instanceof Node ? true : value }; })()"
-    )
+class FirstLaunch:
+    """How long a launch may take to show its window: `cold` seconds for the first launch
+    of the run, `WAIT_SECONDS` for every later one.
+
+    Spent by the first launch whether its window came or not, so a window that never
+    comes fails each later test in `WAIT_SECONDS`, not `cold`, and a broken run stays short.
+    """
+
+    def __init__(self, cold: float = COLD_START_SECONDS) -> None:
+        self.cold = cold
+        self.spent = False
+
+    def seconds(self) -> float:
+        if self.spent:
+            return WAIT_SECONDS
+        self.spent = True
+        return max(self.cold, WAIT_SECONDS)
+
+
+LAUNCH = FirstLaunch()
+
+
+def claude_home(base: Path) -> Path:
+    """The fake Claude home of the app run at `base`, outside `base` and short.
+
+    A transcript lives at `<home>/projects/<the worktree's path, encoded>/<id>.jsonl`, and
+    the worktree is under `base`, so a home inside `base` spells `base` twice: 265 to 290
+    characters on a PC without long paths enabled, past `MAX_PATH`, and two tests failed
+    to write their transcript on the workstation. Named by `base`, so a test can write
+    into it before the app starts and a second app at `base` reads the same one.
+    """
+    digest = hashlib.sha256(str(base).encode("utf-8")).hexdigest()[:12]
+    return Path(tempfile.gettempdir()) / CLAUDE_HOMES / digest
+
+
+# Every part the user acts on, in the top-most layer: an open modal dialog, else the page.
+# Each is scrolled into view the way the user would scroll to it, and must then lie inside
+# the window and be what a click at its centre lands on: not clipped, not under a sticky
+# footer, not past an edge no scroll reaches. Returns one line per part that fails.
+UNREACHABLE = """(() => {
+  const dialogs = [...document.querySelectorAll('dialog')].filter((d) => d.open);
+  const layer = dialogs.at(-1) ?? document.body;
+  const faults = [];
+  const name = (el) => el.id ? '#' + el.id
+    : `${el.tagName.toLowerCase()} "${(el.textContent || el.placeholder || '').trim().slice(0, 30)}"`;
+  const outside = (r) => r.top < 0 || r.left < 0 || r.bottom > innerHeight + 0.5
+    || r.right > innerWidth + 0.5;
+  if (layer !== document.body && outside(layer.getBoundingClientRect())) {
+    faults.push(`${name(layer)} runs past the window`);
+  }
+  const parts = layer.querySelectorAll(
+    'button, input, select, textarea, summary, a[href], label.choice, [role="option"]');
+  for (const el of parts) {
+    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    if (layer === document.body && el.closest('dialog')) continue;
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) continue;
+    if (outside(r)) { faults.push(`${name(el)} cannot be scrolled into the window`); continue; }
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!hit || !(el.contains(hit) || hit.contains(el) || hit.closest('label')?.contains(el))) {
+      faults.push(`${name(el)} is covered by ${hit ? name(hit) : 'nothing'}`);
+    }
+  }
+  return faults;
+})()"""
 
 
 def free_port() -> int:
@@ -87,6 +155,11 @@ def renderers() -> str:
     return done.stdout.strip() or done.stderr.strip() or "(none)"
 
 
+def truthy(expression: str) -> str:
+    """`expression` wrapped to report whether JavaScript finds it true, beside its value."""
+    return f"(() => {{ const value = ({expression}); return {{ truthy: !!value, value }}; }})()"
+
+
 def no_window(what: str, seen: str, logs: list[Path], processes: str = "") -> str:
     """Why no page could be attached to: `what` happened, what the debugging port last
     answered, the WebView2 processes, and the tail of each of the app's `logs`, which are
@@ -96,6 +169,26 @@ def no_window(what: str, seen: str, logs: list[Path], processes: str = "") -> st
         parts.append(f"WebView2 processes:\n{processes}")
     parts += [f"{log}:\n{tail(log)}" for log in logs]
     return "\n".join(parts)
+
+
+# What the page itself knows of why it never had its state: an empty app log says only
+# that it never sent a message. Which module ran, how far the document got, what the
+# reload guard counted, and every script or socket request that did not come back whole.
+PAGE_FACTS = (
+    "JSON.stringify({"
+    " readyState: document.readyState,"
+    " modulesRan: typeof window.__agentTerminal === 'object',"
+    " reloads: sessionStorage.getItem('agent-terminal:vendor-reloads'),"
+    " note: sessionStorage.getItem('agent-terminal:vendor-note'),"
+    " requests: performance.getEntriesByType('resource').map((e) =>"
+    "  `${new URL(e.name).pathname} ${e.responseStatus ?? '?'} ${e.decodedBodySize}B`)"
+    "})"
+)
+
+
+class DevToolsError(RuntimeError):
+    """DevTools refused a call, as it does an evaluation while the page changes document.
+    A script that throws in the page is a plain `RuntimeError` from `Window.js`."""
 
 
 class Window:
@@ -113,7 +206,7 @@ class Window:
             reply = await self._ws.receive_json()
             if reply.get("id") == message_id:
                 if "error" in reply:
-                    raise RuntimeError(f"{method}: {reply['error']}")
+                    raise DevToolsError(f"{method}: {reply['error']}")
                 return reply["result"]
 
     async def js(self, expression: str) -> Any:
@@ -127,14 +220,28 @@ class Window:
 
     async def wait(self, expression: str, what: str) -> Any:
         """Poll a page expression until it is truthy, as the page judges it: an element
-        comes back by value as `{}`, which Python would read as falsy."""
+        comes back by value as `{}`, which Python would take for false forever."""
         deadline = time.monotonic() + WAIT_SECONDS
+        refused = ""
         while time.monotonic() < deadline:
-            answer = await self.js(truthy(expression))
-            if answer and answer["ok"]:
-                return answer["value"]
+            try:
+                seen = await self.js(truthy(expression))
+            except DevToolsError as error:
+                # A page between documents, as one reloading is: it is only asked again.
+                refused = f" (last refused: {error})"
+            else:
+                if seen["truthy"]:
+                    return seen.get("value")
             await asyncio.sleep(POLL_SECONDS)
-        raise AssertionError(f"timed out waiting for {what}: {expression}")
+        raise AssertionError(f"timed out waiting for {what}: {expression}{refused}")
+
+    async def page_facts(self) -> str:
+        """`PAGE_FACTS`, or why the page could not say: it is asked only once a wait has
+        already failed, so it must not raise in place of that failure."""
+        try:
+            return str(await self.js(PAGE_FACTS))
+        except (RuntimeError, OSError, TypeError) as error:
+            return f"(the page could not say: {error})"
 
     async def click(self, selector: str) -> None:
         await self.js(f"document.querySelector({json.dumps(selector)}).click()")
@@ -186,6 +293,33 @@ class Window:
                 buttons=buttons,
                 clickCount=0 if kind == "mouseMoved" else 1,
             )
+
+    async def set_viewport(self, width: int, height: int) -> None:
+        """Size the page as a window of that size would, resize event included."""
+        await self._call(
+            "Emulation.setDeviceMetricsOverride",
+            width=width,
+            height=height,
+            deviceScaleFactor=0,
+            mobile=False,
+        )
+        await self.wait(f"innerWidth === {width} && innerHeight === {height}", "the resize")
+
+    async def block_urls(self, patterns: list[str]) -> None:
+        """Fail every request matching one of `patterns`, uncached; `[]` lifts the block."""
+        await self._call("Network.enable")
+        await self._call("Network.setCacheDisabled", cacheDisabled=bool(patterns))
+        await self._call("Network.setBlockedURLs", urls=patterns)
+
+    async def before_each_document(self, script: str) -> None:
+        """Run `script` in every document the page loads from now on, before its own.
+        For what `block_urls` cannot reach: DevTools does not block a WebSocket."""
+        await self._call("Page.enable")
+        await self._call("Page.addScriptToEvaluateOnNewDocument", source=script)
+
+    async def unreachable(self) -> list[str]:
+        """Each part of the top-most layer the user could not scroll to and click."""
+        return await self.js(UNREACHABLE)
 
     async def screenshot(self, path: Path) -> None:
         shot = await self._call("Page.captureScreenshot", format="png")
@@ -285,6 +419,7 @@ class App:
 
     def __init__(self, base: Path, *, real_agents: bool = False) -> None:
         self.base = base
+        self.claude_home = claude_home(base)
         self.projects = base / "projects"
         self.agent_log = base / "fake-agent.jsonl"
         self.claude_config = base / "claude.json"
@@ -311,7 +446,7 @@ class App:
         if not self.real_agents:
             env["AGENT_TERMINAL_CLAUDE_COMMAND"] = str(FAKE_AGENT)
             env["AGENT_TERMINAL_CODEX_COMMAND"] = str(FAKE_AGENT)
-            env["AGENT_TERMINAL_CLAUDE_HOME"] = str(self.base / "claude-home")
+            env["AGENT_TERMINAL_CLAUDE_HOME"] = str(self.claude_home)
             env["AGENT_TERMINAL_CODEX_HOME"] = str(self.base / "codex-home")
             env["AGENT_TERMINAL_CLAUDE_CONFIG_FILE"] = str(self.claude_config)
             env["AGENT_TERMINAL_GH_COMMAND"] = str(FAKE_GH)
@@ -343,10 +478,11 @@ class App:
         return self.base / "app-output.log"
 
     def _no_window(self, what: str, seen: str) -> str:
-        return no_window(what, seen, [self.log_file, self.output_file], renderers())
+        return no_window(what, seen, self._logs(), renderers())
 
     def _page_url(self, watch_process: bool = True) -> str:
-        deadline = time.monotonic() + WAIT_SECONDS
+        seconds = LAUNCH.seconds()
+        deadline = time.monotonic() + seconds
         seen = "nothing: the port never answered"
         while time.monotonic() < deadline:
             if watch_process and self.process is not None and self.process.poll() is not None:
@@ -367,7 +503,8 @@ class App:
                 if seen.startswith("nothing"):
                     seen = f"nothing: the port never answered ({error})"
             time.sleep(0.2)
-        raise AssertionError(self._no_window("the window never appeared", seen))
+        what = f"the window never appeared in {seconds:g} s"
+        raise AssertionError(self._no_window(what, seen))
 
     def _launch(self) -> str:
         self.base.mkdir(parents=True, exist_ok=True)
@@ -381,8 +518,18 @@ class App:
         self.session = aiohttp.ClientSession()
         ws = await self.session.ws_connect(debugger, max_msg_size=64 * 1024 * 1024)
         self.window = Window(ws)
-        await self.window.wait("window.__agentTerminal?.ready()", "the page to connect")
+        try:
+            await self.window.wait("window.__agentTerminal?.ready()", "the page to connect")
+        except AssertionError as error:
+            # The app's own logs say why its first state never came; without them a CI
+            # run shows only the timeout, and its temp folder is thrown away.
+            facts = await self.window.page_facts()
+            seen = f"{debugger}, attached, but the page never had its state: {facts}"
+            raise AssertionError(no_window(str(error), seen, self._logs())) from error
         return self.window
+
+    def _logs(self) -> list[Path]:
+        return [self.log_file, self.output_file]
 
     async def start(self) -> Window:
         return await self._attach(await asyncio.to_thread(self._launch))
@@ -499,10 +646,19 @@ class App:
             await self.session.close()
             self.session = None
 
+    def host_pids(self) -> list[int]:
+        """The pid of each session host publishing its address: one per host build."""
+        found = []
+        for path in sorted((self.base / "data").glob("host*.json")):
+            address = read_address(path)
+            if address is not None:
+                found.append(address.pid)
+        return found
+
     def host_pid(self) -> int | None:
         """The session host's pid while it publishes its address."""
-        address = read_address(self.base / "data" / "host.json")
-        return address.pid if address is not None else None
+        pids = self.host_pids()
+        return pids[0] if pids else None
 
     def kill(self) -> None:
         """End the app and everything under it; killing the launcher alone orphans it.
@@ -510,6 +666,6 @@ class App:
         so each is ended by its own pid."""
         if self.process is not None and self.process.poll() is None:
             kill_tree(self.process.pid)
-        for pid in (self.followed, self.host_pid()):
+        for pid in (self.followed, *self.host_pids()):
             if pid is not None:
                 kill_tree(pid)

@@ -48,13 +48,33 @@ def test_files_live_in_the_data_dir(tmp_path):
     for path in (
         settings.pid_file,
         settings.host_address_file,
-        settings.host_lock_file,
+        settings.host_address_file_for("b1"),
+        settings.host_lock_file_for("b1"),
         settings.host_log_file,
         settings.update_result_file,
         settings.update_log_file,
     ):
         assert path.parent == tmp_path
-    assert settings.host_lock_file != settings.lock_file
+    assert settings.host_lock_file_for("b1") != settings.lock_file
+
+
+def test_each_host_build_publishes_apart_and_every_one_is_found(tmp_path):
+    settings = Settings(data_dir=tmp_path / "data")
+    assert settings.host_address_files() == [], "no data directory yet"
+    assert settings.host_address_file_for("b1") != settings.host_address_file_for("b2")
+    assert settings.host_lock_file_for("b1") != settings.host_lock_file_for("b2")
+    settings.data_dir.mkdir()
+    for path in (
+        settings.host_address_file,
+        settings.host_address_file_for("b1"),
+        settings.data_dir / "host-b2.tmp",
+        settings.data_dir / "state.json",
+    ):
+        path.write_text("{}", encoding="utf-8")
+    assert settings.host_address_files() == [
+        settings.host_address_file_for("b1"),
+        settings.host_address_file,
+    ]
 
 
 def test_the_session_host_is_on_by_default(monkeypatch):

@@ -109,11 +109,20 @@ class Settings(BaseSettings):
 
     @property
     def host_address_file(self) -> Path:
+        """Where a host from before hosts were named by their build published itself."""
         return self.data_dir / "host.json"
 
-    @property
-    def host_lock_file(self) -> Path:
-        return self.data_dir / "host.lock"
+    def host_address_file_for(self, build: str) -> Path:
+        """Where the host of one build publishes its address. A host per build, so an
+        update starts a new one beside the old instead of waiting for it to end."""
+        return self.data_dir / f"host-{build}.json"
+
+    def host_lock_file_for(self, build: str) -> Path:
+        return self.data_dir / f"host-{build}.lock"
+
+    def host_address_files(self) -> list[Path]:
+        """Every published host address, of whichever build."""
+        return sorted(self.data_dir.glob("host*.json"))
 
     @property
     def host_log_file(self) -> Path:

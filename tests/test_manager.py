@@ -1393,27 +1393,30 @@ async def test_accepting_after_the_trust_screen_reported_itself_loops_back(rig):
 
 
 @run
-async def test_answering_the_trust_screen_clears_the_flag_it_raised(rig):
-    """The screen's `blocked` flags the tab as waiting on the user; once they answer,
-    the flag was the screen's and goes with it, rather than outliving the relaunch."""
+async def test_answering_the_trust_screen_lowers_the_flag_it_raised(rig):
+    """The screen's `blocked` flagged the tab for input; the `idle` after the answer left
+    it flagged, through the worktree's real start, as if still asking."""
     rig.make_repository()
     distrust(rig)
     await rig.hello()
     tab = await rig.create(worktree=True)
     await rig.output(tab["id"], status(TRUST_SCREEN))
-    assert rig.tabs()[0]["attention"] == NEEDS_INPUT
+    await settle(lambda: rig.tabs()[0]["attention"] == "input")
+    assert rig.tabs()[0]["attention"] == "input"
     await rig.output(tab["id"], status("idle"))
     await settle(lambda: len(rig.processes) == 2)
     assert rig.tabs()[0]["attention"] == ""
 
 
 @run
-async def test_a_plain_tab_answering_trust_clears_the_flag_it_raised(rig):
+async def test_a_plain_tab_past_its_trust_screen_is_not_flagged(rig):
     distrust(rig)
     await rig.hello()
     tab = await rig.create()
     await rig.output(tab["id"], status(TRUST_SCREEN))
     await rig.output(tab["id"], status("idle"))
+    await asyncio.sleep(0.05)
+    assert rig.tabs()[0]["awaiting_trust"] is False
     assert rig.tabs()[0]["attention"] == ""
 
 
@@ -1491,6 +1494,20 @@ async def test_a_plain_untrusted_tab_keeps_its_one_process(rig):
     await asyncio.sleep(0.05)
     assert len(rig.processes) == 1
     assert rig.tabs()[0]["awaiting_trust"] is False
+
+
+@run
+async def test_the_page_hears_a_tab_awaits_trust_without_the_pr_board(rig, monkeypatch):
+    """The board's scan emits only what changed, so it may say nothing after a start."""
+
+    async def silent_scan() -> None:
+        return None
+
+    monkeypatch.setattr(rig.manager.board, "scan", silent_scan)
+    distrust(rig)
+    await rig.hello()
+    await rig.create()
+    assert rig.tabs()[0]["awaiting_trust"] is True
 
 
 @run

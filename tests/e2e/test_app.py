@@ -10,18 +10,28 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import subprocess
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from driver import GIT_IDENTITY, App, Window
+from driver import GIT_IDENTITY, App, Window, claude_home
 from fake_agent import PROMPT
 
 from agent_terminal import clipboard
 
 pytestmark = pytest.mark.ci_e2e
+
+
+@pytest.fixture(autouse=True)
+def _claude_home_removed(tmp_path):
+    """Each test's fake Claude home sits outside `tmp_path` (`driver.claude_home`), so it
+    goes when the test does rather than with pytest's temp folders."""
+    yield
+    shutil.rmtree(claude_home(tmp_path), ignore_errors=True)
+
 
 Scenario = Callable[[App, Window], Awaitable[None]]
 
@@ -746,6 +756,67 @@ def test_a_script_error_on_the_page_reaches_the_app_log(tmp_path):
     scenario(tmp_path, body)
 
 
+def test_a_vendored_script_that_did_not_run_reloads_the_page_and_says_why(tmp_path):
+    """Seen on the hosted runner: `xterm.js` never ran, and the page stayed blank."""
+
+    async def body(app: App, window: Window) -> None:
+        await window.block_urls(["*vendor/xterm.js"])
+        await window.js("location.reload()")
+        tries = "Number(sessionStorage.getItem('agent-terminal:vendor-reloads'))"
+        await window.wait(f"{tries} >= 1", "a reload for the missing script")
+        await window.block_urls([])
+        await window.wait("window.__agentTerminal?.ready()", "the page")
+        assert await window.js(f"{tries}") == 0, "a page that loaded kept counting"
+        deadline = asyncio.get_running_loop().time() + 10
+        while "loaded after" not in app_log(app):
+            if asyncio.get_running_loop().time() > deadline:
+                pytest.fail(f"the reload never reached the log:\n{app_log(app)}")
+            await asyncio.sleep(0.2)
+        assert "vendored scripts did not run: vendor/xterm.js" in app_log(app)
+
+    scenario(tmp_path, body)
+
+
+def test_a_module_that_did_not_load_reloads_the_page_and_says_why(tmp_path):
+    """Seen on the hosted runner: the page never connected and the app log was empty.
+    A module that fails to load stops every module, `errors.js` too, so nothing said so."""
+
+    async def body(app: App, window: Window) -> None:
+        await window.block_urls(["*/sidebar.js"])
+        await window.js("location.reload()")
+        tries = "Number(sessionStorage.getItem('agent-terminal:vendor-reloads'))"
+        await window.wait(f"{tries} >= 1", "a reload for the missing module")
+        await window.block_urls([])
+        await window.wait("window.__agentTerminal?.ready()", "the page")
+        assert await window.js(f"{tries}") == 0, "a page that loaded kept counting"
+        deadline = asyncio.get_running_loop().time() + 10
+        while "loaded after" not in app_log(app):
+            if asyncio.get_running_loop().time() > deadline:
+                pytest.fail(f"the reload never reached the log:\n{app_log(app)}")
+            await asyncio.sleep(0.2)
+        assert "the page's modules did not run" in app_log(app)
+
+    scenario(tmp_path, body)
+
+
+def test_a_socket_refused_at_first_is_tried_again(tmp_path):
+    """One refused handshake used to leave the page blank: it never asked again."""
+
+    async def body(_app: App, window: Window) -> None:
+        # The first two sockets go to a port nothing listens on, so each closes unopened.
+        await window.before_each_document(
+            "(() => { const Real = WebSocket; window.__refused = 0;"
+            " window.WebSocket = function (url) { if (window.__refused < 2) {"
+            "  window.__refused += 1; url = 'ws://127.0.0.1:9/ws'; } return new Real(url); };"
+            " window.WebSocket.prototype = Real.prototype; window.WebSocket.OPEN = Real.OPEN; })()"
+        )
+        await window.js("location.reload()")
+        await window.wait("window.__agentTerminal?.ready()", "the page to connect after all")
+        assert await window.js("window.__refused") == 2
+
+    scenario(tmp_path, body)
+
+
 def test_a_folder_outside_git_says_why_and_can_be_made_ready(tmp_path):
     async def body(_app: App, window: Window) -> None:
         (tmp_path / "projects" / "beta" / "kept.txt").write_text("x", encoding="utf-8")
@@ -800,6 +871,86 @@ def test_a_session_can_be_scoped_to_any_folder(tmp_path):
         assert await window.js("document.getElementById('new-tab-title').textContent") == (
             "New session in inside"
         )
+
+    scenario(tmp_path, body)
+
+
+# ---- Layout: nothing runs off the window, and nothing jumps ----
+#
+# Each dialog is driven to its tallest state (every section open, long lists and logs),
+# at window sizes down to a small laptop's half-screen, and `Window.unreachable` checks
+# that every control can still be scrolled to and clicked. A dialog's top and width must
+# also hold while it grows: it extends downward and scrolls, never jumps or resizes sideways.
+
+SIZES = [(1280, 800), (900, 560), (720, 420)]
+NEW_TAB_BOX = (
+    "(({top, width}) => ({top, width}))(document.getElementById('new-tab').getBoundingClientRect())"
+)
+LONG_LOG = (
+    "(() => { const o = document.getElementById('scaffold-output');"
+    " o.hidden = false; o.textContent = 'create mode 100644 scripts/x.py\\n'.repeat(200); })()"
+)
+
+
+async def grow_the_new_tab_dialog(window: Window) -> None:
+    """Open every section of the new-session dialog, the scaffold's long log last: the
+    state that ran the dialog off the bottom of the screen."""
+    for toggle in ("#remote-toggle", "#retired-toggle", "#scaffold-toggle"):
+        await window.click(toggle)
+    await window.js(LONG_LOG)
+
+
+@pytest.mark.parametrize(("width", "height"), SIZES)
+def test_every_dialog_at_its_tallest_fits_the_window(tmp_path, width, height):
+    # Before the app starts: it sends the projects root's listing when the page connects.
+    for n in range(30):
+        (tmp_path / "projects" / f"project-{n:02}").mkdir(parents=True)
+
+    async def body(_app: App, window: Window) -> None:
+        await window.set_viewport(width, height)
+        assert await window.unreachable() == []
+
+        await window.click("#new-group")
+        await window.wait("document.querySelectorAll('.project').length >= 30", "the list")
+        opened = await window.js(NEW_TAB_BOX)
+        assert await window.unreachable() == []
+        for toggle in ("#remote-toggle", "#retired-toggle", "#scaffold-toggle"):
+            await window.click(toggle)
+            assert await window.unreachable() == [], f"after {toggle}"
+            assert await window.js(NEW_TAB_BOX) == opened, f"{toggle} moved the dialog"
+        await window.js(LONG_LOG)
+        assert await window.unreachable() == [], "with the scaffold's log open"
+        assert await window.js(NEW_TAB_BOX) == opened, "the log moved the dialog"
+        await window.js("document.getElementById('new-tab').close()")
+
+        await window.js(
+            "(() => { const t = document.getElementById('confirm-text');"
+            " t.replaceChildren(...Array.from({length: 60}, (_, i) => {"
+            "  const p = document.createElement('p'); p.textContent = `line ${i}`; return p; }));"
+            " document.getElementById('confirm').showModal(); })()"
+        )
+        assert await window.unreachable() == [], "the confirmation"
+        await window.click("#confirm-cancel")
+
+        await window.js("document.getElementById('productivity').showModal()")
+        await window.js("document.querySelector('#productivity details').open = true")
+        assert await window.unreachable() == [], "the productivity graph"
+        await window.click("#productivity-close")
+
+    scenario(tmp_path, body)
+
+
+def test_an_open_dialog_follows_the_window_as_it_shrinks(tmp_path):
+    async def body(_app: App, window: Window) -> None:
+        await window.set_viewport(*SIZES[0])
+        await window.click("#new-group")
+        await grow_the_new_tab_dialog(window)
+        for size in SIZES[1:]:
+            await window.set_viewport(*size)
+            assert await window.unreachable() == [], f"at {size}"
+        # And back: growing the window must not leave it clipped to the small size.
+        await window.set_viewport(*SIZES[0])
+        assert await window.unreachable() == [], "grown again"
 
     scenario(tmp_path, body)
 
@@ -1047,7 +1198,7 @@ def test_a_prs_prompt_can_be_reopened_from_its_worktree(tmp_path):
         tree = alpha / ".claude" / "worktrees" / "old-session"
         git(alpha, "worktree", "add", str(tree), "-b", "worktree-old-session")
         encoded = "".join(c if c.isalnum() else "-" for c in str(tree))
-        transcript = tmp_path / "claude-home" / "projects" / encoded / "the-session.jsonl"
+        transcript = claude_home(tmp_path) / "projects" / encoded / "the-session.jsonl"
         transcript.parent.mkdir(parents=True)
         transcript.write_text("{}\n", encoding="utf-8")
         write_prs(app, make_pr(11, "worktree-old-session"))
@@ -1080,7 +1231,7 @@ def test_a_groups_plus_offers_its_unopened_sessions_with_their_state(tmp_path):
         tree = alpha / ".claude" / "worktrees" / "earlier"
         git(alpha, "worktree", "add", str(tree), "-b", "worktree-earlier")
         encoded = "".join(c if c.isalnum() else "-" for c in str(tree))
-        transcript = tmp_path / "claude-home" / "projects" / encoded / "earlier-session.jsonl"
+        transcript = claude_home(tmp_path) / "projects" / encoded / "earlier-session.jsonl"
         transcript.parent.mkdir(parents=True)
         title = {"type": "ai-title", "aiTitle": "Earlier <b>work</b>", "sessionId": "x"}
         transcript.write_text(json.dumps(title) + "\n", encoding="utf-8")
@@ -1134,7 +1285,7 @@ def test_closing_the_window_brings_every_tab_back(tmp_path):
             before = await window.tabs()
             session = next(tab for tab in before if tab["id"] == spoken)["session_id"]
             pids = [launch["pid"] for launch in launches(app)]
-            transcript = tmp_path / "claude-home" / "projects" / "encoded" / f"{session}.jsonl"
+            transcript = claude_home(tmp_path) / "projects" / "encoded" / f"{session}.jsonl"
             transcript.parent.mkdir(parents=True)
             transcript.write_text("{}\n", encoding="utf-8")
 
@@ -1168,7 +1319,7 @@ def test_closing_the_window_brings_every_tab_back(tmp_path):
 def test_a_sleeping_tab_shows_a_moon_and_resumes_when_clicked(tmp_path):
     make_projects(tmp_path)
     project = tmp_path / "projects" / "alpha"
-    transcript = tmp_path / "claude-home" / "projects" / "encoded" / "s.jsonl"
+    transcript = claude_home(tmp_path) / "projects" / "encoded" / "s.jsonl"
     transcript.parent.mkdir(parents=True)
     transcript.write_text("{}\n", encoding="utf-8")
     saved = {"project": "alpha", "project_path": str(project), "agent": "claude", "created_at": 1.0}
@@ -1303,8 +1454,8 @@ def test_right_click_leaves_the_paste_to_an_agent_tracking_the_mouse(tmp_path):
 def test_the_tally_counts_today_and_opens_the_graph(tmp_path):
     async def body(app: App, window: Window) -> None:
         now = datetime.now().astimezone()
-        home = app.base / "claude-home"
-        home.mkdir(exist_ok=True)
+        home = app.claude_home
+        home.mkdir(parents=True, exist_ok=True)
         records = [
             {
                 "display": text,
@@ -1341,8 +1492,8 @@ def test_the_tally_counts_today_and_opens_the_graph(tmp_path):
 def test_the_usage_meters_mark_the_pace_under_the_tally(tmp_path):
     async def body(app: App, window: Window) -> None:
         now = datetime.now(UTC)
-        home = app.base / "claude-home"
-        home.mkdir(exist_ok=True)
+        home = app.claude_home
+        home.mkdir(parents=True, exist_ok=True)
         expires = (now + timedelta(hours=8)).timestamp() * 1000
         login = {"claudeAiOauth": {"accessToken": "t", "expiresAt": expires}}
         (home / ".credentials.json").write_text(json.dumps(login), encoding="utf-8")
@@ -1385,8 +1536,8 @@ def test_a_group_heading_counts_its_projects_day(tmp_path):
     async def body(app: App, window: Window) -> None:
         await open_tab(window, "alpha")
         now = datetime.now().astimezone()
-        home = app.base / "claude-home"
-        home.mkdir(exist_ok=True)
+        home = app.claude_home
+        home.mkdir(parents=True, exist_ok=True)
         worktree = str(app.projects / "alpha" / ".claude" / "worktrees" / "mine")
         # The third is typed in the projects root itself, so it is no project's but its own.
         typed = (("a", worktree), ("b", worktree), ("c", str(app.projects)))

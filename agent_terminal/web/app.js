@@ -1,5 +1,7 @@
 // First, so its listeners are in place before any other module runs.
 import { reportErrorsTo } from "./errors.js";
+// Second, so a page whose vendored scripts did not run reloads before anything reads them.
+import "./vendor.js";
 import { AppBar } from "./appbar.js";
 import { confirmAction } from "./confirm.js";
 import { connect } from "./connection.js";

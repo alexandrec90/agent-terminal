@@ -106,6 +106,9 @@ class Backend:
             self.request_restart,
             AppOrigin(checkout=checkout),
         )
+        if self._hosted is not None:
+            # An older host ending once its last process has is news for the app bar.
+            self._hosted.on_change = self._control.emit_status
         self._productivity = Productivity(settings, emit, self._loop)
         self._usage = Usage(settings, emit, self._loop)
         handlers = {

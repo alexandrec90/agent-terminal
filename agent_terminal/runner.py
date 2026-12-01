@@ -214,6 +214,10 @@ class TabRunner:
             return
         live.size = size
         launch = await self._loop.run_in_executor(None, self._first_launch, live, prompt)
+        if live.awaiting_trust:
+            # The page drew the tab before this was known, and nothing else is bound to
+            # tell it: the PR board's scan, which usually did, emits only what changed.
+            self._events.changed()
         await self._run(live, launch)
 
     def _first_launch(self, live: LiveTab, prompt: str | None = None) -> agents.Launch:
@@ -340,8 +344,9 @@ class TabRunner:
         if state == attention.BLOCKED:
             return
         live.awaiting_trust = False
+        # The screen's own `blocked` raised the flag, and the user has now answered it:
+        # `idle` alone never lowers a flag, so the tab would ask for input it has had.
         if live.tab.attention == attention.NEEDS_INPUT:
-            # The flag was the trust screen's, and the user has just answered it.
             live.tab.attention = attention.NO_ATTENTION
         if not live.worktree_after_trust:
             return

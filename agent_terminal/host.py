@@ -7,8 +7,9 @@ restarts or updates, it leaves the host running, comes back, and is handed each 
 process and recent output. When the window is closed for good, the app ends every
 process and then the host.
 
-One per data directory, held by its own lock, serving one app at a time. Kept small,
-and changed rarely: the host only changes by ending everything it holds.
+One per data directory and build, held by its own lock, serving one app at a time. Kept
+small, and changed rarely: an update that changes it starts a second host for new tabs,
+and the app ends the old one once the last process it holds has ended.
 
 Started as `python -m agent_terminal.host`.
 """

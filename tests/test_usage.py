@@ -64,7 +64,7 @@ WEEK_RESET = datetime.fromisoformat("2026-12-02T06:00:00+00:00").timestamp()
 NOW = WEEK_RESET - 5 * 86400  # two days into the week
 
 
-def write_login(home: Path, token: Any = "secret", expires: Any = (NOW + 3600) * 1000) -> None:
+def write_login(home: Path, token: Any = "secret", expires: Any = (NOW + 3600) * 1000) -> None:  # noqa: S107 - a fixture's fake token
     home.mkdir(parents=True, exist_ok=True)
     record = {"claudeAiOauth": {"accessToken": token, "expiresAt": expires}}
     (home / ".credentials.json").write_text(json.dumps(record), encoding="utf-8")
@@ -359,12 +359,17 @@ def test_a_reloaded_page_is_told_again(tmp_path):
     sent: list[dict[str, Any]] = []
 
     async def run() -> None:
+        arrived = asyncio.Event()
+
+        def emit(message: dict[str, Any]) -> None:
+            sent.append(message)
+            arrived.set()
+
         settings = Settings(claude_home=tmp_path, usage_poll_seconds=3600)
         fetcher = Fetcher([json.dumps(CAPTURED)])
-        meters = Usage(settings, sent.append, asyncio.get_running_loop(), fetcher, lambda: NOW)
+        meters = Usage(settings, emit, asyncio.get_running_loop(), fetcher, lambda: NOW)
         await meters.handlers()["usage"]({})
-        while not sent:
-            await asyncio.sleep(0.01)
+        await asyncio.wait_for(arrived.wait(), timeout=5)
         await meters.handlers()["usage"]({})
         meters.stop()
         assert len(fetcher.asked) == 1

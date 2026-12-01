@@ -9,7 +9,15 @@ from typing import Any
 import pytest
 
 from agent_terminal.gitinfo import main_checkout
-from agent_terminal.pr_board import BoardLinks, OpenPrompt, PrBoard, TabFacts, read_tab_facts
+from agent_terminal.pr_board import (
+    BoardLinks,
+    OpenPrompt,
+    PrBoard,
+    TabFacts,
+    branch_pairs,
+    find_open_prompts,
+    read_tab_facts,
+)
 from agent_terminal.pr_requests import PrRequests
 from agent_terminal.prompts import Prompt, claude_transcript_dir
 from agent_terminal.prs import Gh, GhError, GhMissing, PullRequest
@@ -453,6 +461,29 @@ async def test_the_board_answers_for_a_prs_prompt(rig):
     await rig.board.refresh()
     assert rig.board.prompt_of(rig.key(), 7) == OpenPrompt(tree, Prompt("claude", "session-1"))
     assert rig.board.prompt_of(rig.key(), 8) is None
+
+
+@run
+async def test_find_open_prompts_finds_the_session_in_each_prs_worktree(rig):
+    tree = rig.worktree("a")
+    transcripts = claude_transcript_dir(rig.settings.claude_home, tree)
+    transcripts.mkdir(parents=True)
+    (transcripts / "session-1.jsonl").write_text("{}\n")
+    found = find_open_prompts(
+        rig.settings, rig.key(), [make_pr(7), make_pr(8, head="no-tree-has-this")]
+    )
+    assert found == {(rig.key(), 7): OpenPrompt(tree, Prompt("claude", "session-1"))}
+
+
+def test_branch_pairs_names_each_tabs_tree_and_session_branch(tmp_path):
+    one = TabFacts(tmp_path / "r", "feature", session_repository=tmp_path / "s", session_branch="x")
+    assert branch_pairs([one, TabFacts()]) == [
+        (tmp_path / "r", "feature"),
+        (tmp_path / "s", "x"),
+        (None, None),
+        (None, None),
+    ]
+    assert branch_pairs([]) == []
 
 
 @run

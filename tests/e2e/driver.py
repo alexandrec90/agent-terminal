@@ -144,6 +144,11 @@ def no_window(what: str, seen: str, logs: list[Path], processes: str = "") -> st
     return "\n".join(parts)
 
 
+class DevToolsError(RuntimeError):
+    """DevTools refused a call, as it does an evaluation while the page changes document.
+    A script that throws in the page is a plain `RuntimeError` from `Window.js`."""
+
+
 class Window:
     """One DevTools session on the app's page."""
 
@@ -159,7 +164,7 @@ class Window:
             reply = await self._ws.receive_json()
             if reply.get("id") == message_id:
                 if "error" in reply:
-                    raise RuntimeError(f"{method}: {reply['error']}")
+                    raise DevToolsError(f"{method}: {reply['error']}")
                 return reply["result"]
 
     async def js(self, expression: str) -> Any:
@@ -175,12 +180,18 @@ class Window:
         """Poll a page expression until it is truthy, as the page judges it: an element
         comes back by value as `{}`, which Python would take for false forever."""
         deadline = time.monotonic() + WAIT_SECONDS
+        refused = ""
         while time.monotonic() < deadline:
-            seen = await self.js(truthy(expression))
-            if seen["truthy"]:
-                return seen.get("value")
+            try:
+                seen = await self.js(truthy(expression))
+            except DevToolsError as error:
+                # A page between documents, as one reloading is: it is only asked again.
+                refused = f" (last refused: {error})"
+            else:
+                if seen["truthy"]:
+                    return seen.get("value")
             await asyncio.sleep(POLL_SECONDS)
-        raise AssertionError(f"timed out waiting for {what}: {expression}")
+        raise AssertionError(f"timed out waiting for {what}: {expression}{refused}")
 
     async def click(self, selector: str) -> None:
         await self.js(f"document.querySelector({json.dumps(selector)}).click()")
@@ -243,6 +254,12 @@ class Window:
             mobile=False,
         )
         await self.wait(f"innerWidth === {width} && innerHeight === {height}", "the resize")
+
+    async def block_urls(self, patterns: list[str]) -> None:
+        """Fail every request matching one of `patterns`, uncached; `[]` lifts the block."""
+        await self._call("Network.enable")
+        await self._call("Network.setCacheDisabled", cacheDisabled=bool(patterns))
+        await self._call("Network.setBlockedURLs", urls=patterns)
 
     async def unreachable(self) -> list[str]:
         """Each part of the top-most layer the user could not scroll to and click."""

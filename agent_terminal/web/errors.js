@@ -31,6 +31,11 @@ window.addEventListener("unhandledrejection", (event) => {
   });
 });
 
+// A problem the page found for itself rather than one thrown, logged as an error.
+export function reportProblem(message) {
+  report({ message });
+}
+
 // Called once the socket is open: sends what was held, then reports as errors happen.
 export function reportErrorsTo(send) {
   sendNow = send;

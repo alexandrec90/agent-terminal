@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from driver import (
     LOG_TAIL_LINES,
+    PAGE_FACTS,
     App,
     DevToolsError,
     Window,
@@ -112,6 +113,35 @@ def test_block_urls_blocks_uncached_and_an_empty_list_lifts_it():
         ("Network.setCacheDisabled", {"cacheDisabled": False}),
         ("Network.setBlockedURLs", {"urls": []}),
     ]
+
+
+def test_before_each_document_adds_the_script_to_every_new_document():
+    page = Page({}, {})
+    asyncio.run(Window(page).before_each_document("window.x = 1"))
+    calls = [(m["method"], m["params"]) for m in page.sent]
+    assert calls == [
+        ("Page.enable", {}),
+        ("Page.addScriptToEvaluateOnNewDocument", {"source": "window.x = 1"}),
+    ]
+
+
+def test_page_facts_asks_the_page_what_it_loaded_and_counted():
+    page = Page({"modulesRan": False})
+    assert asyncio.run(Window(page).page_facts()) == "{'modulesRan': False}"
+    expression = page.sent[0]["params"]["expression"]
+    assert expression == PAGE_FACTS
+    for fact in ("readyState", "__agentTerminal", "vendor-reloads", "getEntriesByType"):
+        assert fact in expression
+
+
+def test_page_facts_never_raises_in_place_of_the_failure_it_explains():
+    assert "could not say" in asyncio.run(Window(Reloading(1)).page_facts())
+
+    class Throwing(Page):
+        async def receive_json(self) -> dict[str, Any]:
+            return {"id": self.sent[-1]["id"], "result": {"exceptionDetails": {"text": "boom"}}}
+
+    assert "boom" in asyncio.run(Window(Throwing()).page_facts())
 
 
 def test_no_window_names_what_the_port_said_and_each_logs_tail(tmp_path):

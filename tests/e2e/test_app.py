@@ -777,6 +777,46 @@ def test_a_vendored_script_that_did_not_run_reloads_the_page_and_says_why(tmp_pa
     scenario(tmp_path, body)
 
 
+def test_a_module_that_did_not_load_reloads_the_page_and_says_why(tmp_path):
+    """Seen on the hosted runner: the page never connected and the app log was empty.
+    A module that fails to load stops every module, `errors.js` too, so nothing said so."""
+
+    async def body(app: App, window: Window) -> None:
+        await window.block_urls(["*/sidebar.js"])
+        await window.js("location.reload()")
+        tries = "Number(sessionStorage.getItem('agent-terminal:vendor-reloads'))"
+        await window.wait(f"{tries} >= 1", "a reload for the missing module")
+        await window.block_urls([])
+        await window.wait("window.__agentTerminal?.ready()", "the page")
+        assert await window.js(f"{tries}") == 0, "a page that loaded kept counting"
+        deadline = asyncio.get_running_loop().time() + 10
+        while "loaded after" not in app_log(app):
+            if asyncio.get_running_loop().time() > deadline:
+                pytest.fail(f"the reload never reached the log:\n{app_log(app)}")
+            await asyncio.sleep(0.2)
+        assert "the page's modules did not run" in app_log(app)
+
+    scenario(tmp_path, body)
+
+
+def test_a_socket_refused_at_first_is_tried_again(tmp_path):
+    """One refused handshake used to leave the page blank: it never asked again."""
+
+    async def body(_app: App, window: Window) -> None:
+        # The first two sockets go to a port nothing listens on, so each closes unopened.
+        await window.before_each_document(
+            "(() => { const Real = WebSocket; window.__refused = 0;"
+            " window.WebSocket = function (url) { if (window.__refused < 2) {"
+            "  window.__refused += 1; url = 'ws://127.0.0.1:9/ws'; } return new Real(url); };"
+            " window.WebSocket.prototype = Real.prototype; window.WebSocket.OPEN = Real.OPEN; })()"
+        )
+        await window.js("location.reload()")
+        await window.wait("window.__agentTerminal?.ready()", "the page to connect after all")
+        assert await window.js("window.__refused") == 2
+
+    scenario(tmp_path, body)
+
+
 def test_a_folder_outside_git_says_why_and_can_be_made_ready(tmp_path):
     async def body(_app: App, window: Window) -> None:
         (tmp_path / "projects" / "beta" / "kept.txt").write_text("x", encoding="utf-8")

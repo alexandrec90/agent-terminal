@@ -176,5 +176,29 @@
     <script src="vendor/addon-web-links.js"></script>
     <script src="vendor/addon-unicode11.js"></script>
     <script type="module" src="app.js"></script>
+    <script>
+      // Inline and classic, so it runs even when no module does. A module that fails to
+      // load or parse stops the whole graph, `errors.js` included, so the page stayed
+      // blank and said nothing: seen on the hosted runner as an empty app log. Modules
+      // run before `load`, so a page without `__agentTerminal` by then never will.
+      // Reloads share `vendor.js`'s count and note, which it reports once a page loads.
+      window.addEventListener("load", () => {
+        if (window.__agentTerminal || window.__agentTerminalHandled) return;
+        const triesKey = "agent-terminal:vendor-reloads";
+        const tries = Number(sessionStorage.getItem(triesKey) || 0);
+        if (tries >= 5) return;
+        const scripts = performance
+          .getEntriesByType("resource")
+          .filter((entry) => entry.name.split("?")[0].endsWith(".js"))
+          .map((entry) => {
+            const name = new URL(entry.name).pathname.slice(1);
+            return `${name} (status ${entry.responseStatus ?? "?"}, ${entry.decodedBodySize} bytes)`;
+          });
+        const note = `the page's modules did not run; scripts fetched: ${scripts.join("; ")}`;
+        sessionStorage.setItem(triesKey, String(tries + 1));
+        sessionStorage.setItem("agent-terminal:vendor-note", note);
+        setTimeout(() => location.reload(), 200 * (tries + 1));
+      });
+    </script>
   </body>
 </html>

@@ -10,18 +10,28 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import subprocess
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from driver import GIT_IDENTITY, App, Window
+from driver import GIT_IDENTITY, App, Window, claude_home
 from fake_agent import PROMPT
 
 from agent_terminal import clipboard
 
 pytestmark = pytest.mark.ci_e2e
+
+
+@pytest.fixture(autouse=True)
+def _claude_home_removed(tmp_path):
+    """Each test's fake Claude home sits outside `tmp_path` (`driver.claude_home`), so it
+    goes when the test does rather than with pytest's temp folders."""
+    yield
+    shutil.rmtree(claude_home(tmp_path), ignore_errors=True)
+
 
 Scenario = Callable[[App, Window], Awaitable[None]]
 
@@ -1127,7 +1137,7 @@ def test_a_prs_prompt_can_be_reopened_from_its_worktree(tmp_path):
         tree = alpha / ".claude" / "worktrees" / "old-session"
         git(alpha, "worktree", "add", str(tree), "-b", "worktree-old-session")
         encoded = "".join(c if c.isalnum() else "-" for c in str(tree))
-        transcript = tmp_path / "claude-home" / "projects" / encoded / "the-session.jsonl"
+        transcript = claude_home(tmp_path) / "projects" / encoded / "the-session.jsonl"
         transcript.parent.mkdir(parents=True)
         transcript.write_text("{}\n", encoding="utf-8")
         write_prs(app, make_pr(11, "worktree-old-session"))
@@ -1160,7 +1170,7 @@ def test_a_groups_plus_offers_its_unopened_sessions_with_their_state(tmp_path):
         tree = alpha / ".claude" / "worktrees" / "earlier"
         git(alpha, "worktree", "add", str(tree), "-b", "worktree-earlier")
         encoded = "".join(c if c.isalnum() else "-" for c in str(tree))
-        transcript = tmp_path / "claude-home" / "projects" / encoded / "earlier-session.jsonl"
+        transcript = claude_home(tmp_path) / "projects" / encoded / "earlier-session.jsonl"
         transcript.parent.mkdir(parents=True)
         title = {"type": "ai-title", "aiTitle": "Earlier <b>work</b>", "sessionId": "x"}
         transcript.write_text(json.dumps(title) + "\n", encoding="utf-8")
@@ -1214,7 +1224,7 @@ def test_closing_the_window_brings_every_tab_back(tmp_path):
             before = await window.tabs()
             session = next(tab for tab in before if tab["id"] == spoken)["session_id"]
             pids = [launch["pid"] for launch in launches(app)]
-            transcript = tmp_path / "claude-home" / "projects" / "encoded" / f"{session}.jsonl"
+            transcript = claude_home(tmp_path) / "projects" / "encoded" / f"{session}.jsonl"
             transcript.parent.mkdir(parents=True)
             transcript.write_text("{}\n", encoding="utf-8")
 
@@ -1248,7 +1258,7 @@ def test_closing_the_window_brings_every_tab_back(tmp_path):
 def test_a_sleeping_tab_shows_a_moon_and_resumes_when_clicked(tmp_path):
     make_projects(tmp_path)
     project = tmp_path / "projects" / "alpha"
-    transcript = tmp_path / "claude-home" / "projects" / "encoded" / "s.jsonl"
+    transcript = claude_home(tmp_path) / "projects" / "encoded" / "s.jsonl"
     transcript.parent.mkdir(parents=True)
     transcript.write_text("{}\n", encoding="utf-8")
     saved = {"project": "alpha", "project_path": str(project), "agent": "claude", "created_at": 1.0}
@@ -1383,8 +1393,8 @@ def test_right_click_leaves_the_paste_to_an_agent_tracking_the_mouse(tmp_path):
 def test_the_tally_counts_today_and_opens_the_graph(tmp_path):
     async def body(app: App, window: Window) -> None:
         now = datetime.now().astimezone()
-        home = app.base / "claude-home"
-        home.mkdir(exist_ok=True)
+        home = app.claude_home
+        home.mkdir(parents=True, exist_ok=True)
         records = [
             {
                 "display": text,
@@ -1421,8 +1431,8 @@ def test_the_tally_counts_today_and_opens_the_graph(tmp_path):
 def test_the_usage_meters_mark_the_pace_under_the_tally(tmp_path):
     async def body(app: App, window: Window) -> None:
         now = datetime.now(UTC)
-        home = app.base / "claude-home"
-        home.mkdir(exist_ok=True)
+        home = app.claude_home
+        home.mkdir(parents=True, exist_ok=True)
         expires = (now + timedelta(hours=8)).timestamp() * 1000
         login = {"claudeAiOauth": {"accessToken": "t", "expiresAt": expires}}
         (home / ".credentials.json").write_text(json.dumps(login), encoding="utf-8")
@@ -1465,8 +1475,8 @@ def test_a_group_heading_counts_its_projects_day(tmp_path):
     async def body(app: App, window: Window) -> None:
         await open_tab(window, "alpha")
         now = datetime.now().astimezone()
-        home = app.base / "claude-home"
-        home.mkdir(exist_ok=True)
+        home = app.claude_home
+        home.mkdir(parents=True, exist_ok=True)
         worktree = str(app.projects / "alpha" / ".claude" / "worktrees" / "mine")
         # The third is typed in the projects root itself, so it is no project's but its own.
         typed = (("a", worktree), ("b", worktree), ("c", str(app.projects)))

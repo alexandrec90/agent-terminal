@@ -10,8 +10,10 @@ import pytest
 from driver import (
     LOG_TAIL_LINES,
     PAGE_FACTS,
+    WAIT_SECONDS,
     App,
     DevToolsError,
+    FirstLaunch,
     Window,
     claude_home,
     no_window,
@@ -179,6 +181,39 @@ def test_the_claude_home_is_outside_the_base_short_and_the_same_for_one_base(tmp
     assert tmp_path not in home.parents
     assert home == claude_home(tmp_path) != claude_home(tmp_path / "other")
     assert len(str(home)) <= len(tempfile.gettempdir()) + 20
+
+
+def test_the_first_launch_of_a_run_gets_the_cold_start_and_every_later_one_the_wait():
+    launch = FirstLaunch(cold=90)
+    assert [launch.seconds(), launch.seconds(), launch.seconds()] == [
+        90,
+        WAIT_SECONDS,
+        WAIT_SECONDS,
+    ]
+
+
+def test_a_cold_start_shorter_than_the_wait_never_shortens_the_first_launch():
+    assert FirstLaunch(cold=1).seconds() == WAIT_SECONDS
+
+
+def test_a_window_that_never_comes_spends_the_cold_start_once_and_says_how_long(
+    tmp_path, monkeypatch
+):
+    """The first launch of the run failed on a34f92d at 25 s while WebView2 was still
+    starting cold; a failed first launch must not hand its allowance to every later one."""
+
+    def refused(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError("connection refused")
+
+    monkeypatch.setattr("driver.LAUNCH", FirstLaunch(cold=0.3))
+    monkeypatch.setattr("driver.WAIT_SECONDS", 0)
+    monkeypatch.setattr("driver.renderers", lambda: "")
+    monkeypatch.setattr("driver.urllib.request.urlopen", refused)
+    app = App(tmp_path)
+    with pytest.raises(AssertionError, match=r"^the window never appeared in 0\.3 s\n"):
+        app._page_url()
+    with pytest.raises(AssertionError, match=r"^the window never appeared in 0 s\n"):
+        app._page_url()
 
 
 def test_an_app_hands_its_claude_home_to_the_app_it_starts(tmp_path):

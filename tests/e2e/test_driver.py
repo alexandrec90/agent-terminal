@@ -2,7 +2,52 @@
 
 from __future__ import annotations
 
-from driver import LOG_TAIL_LINES, no_window, tail
+import asyncio
+from typing import Any
+
+import pytest
+from driver import LOG_TAIL_LINES, Window, no_window, tail, truthy
+
+
+class Page:
+    """A DevTools socket whose page answers each evaluation with the next of `seen`."""
+
+    def __init__(self, *seen: dict[str, Any]) -> None:
+        self.seen = list(seen)
+        self.sent: list[dict[str, Any]] = []
+
+    async def send_json(self, message: dict[str, Any]) -> None:
+        self.sent.append(message)
+
+    async def receive_json(self) -> dict[str, Any]:
+        value = self.seen.pop(0)
+        return {"id": self.sent[-1]["id"], "result": {"result": {"value": value}}}
+
+
+def test_truthy_asks_the_page_and_keeps_the_value():
+    wrapped = truthy("document.querySelector('#x')")
+    assert "!!value" in wrapped
+    assert "(document.querySelector('#x'))" in wrapped
+
+
+def test_wait_takes_an_element_for_found_though_it_comes_back_empty():
+    """An element returns by value as `{}`; judged in Python, the wait never ended."""
+    page = Page({"truthy": True, "value": {}})
+    window = Window(page)
+    assert asyncio.run(window.wait("document.body", "the body")) == {}
+    assert "!!value" in page.sent[0]["params"]["expression"]
+
+
+def test_wait_polls_until_the_page_finds_it_true(monkeypatch):
+    monkeypatch.setattr("driver.POLL_SECONDS", 0)
+    page = Page({"truthy": False, "value": 0}, {"truthy": True, "value": 3})
+    assert asyncio.run(Window(page).wait("n", "n")) == 3
+
+
+def test_wait_gives_up_naming_what_it_waited_for(monkeypatch):
+    monkeypatch.setattr("driver.WAIT_SECONDS", 0)
+    with pytest.raises(AssertionError, match="timed out waiting for the list: n"):
+        asyncio.run(Window(Page()).wait("n", "the list"))
 
 
 def test_no_window_names_what_the_port_said_and_each_logs_tail(tmp_path):

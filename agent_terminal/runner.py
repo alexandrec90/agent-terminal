@@ -340,6 +340,10 @@ class TabRunner:
         if state == attention.BLOCKED:
             return
         live.awaiting_trust = False
+        # The screen's own `blocked` raised the flag, and the user has now answered it:
+        # `idle` alone never lowers a flag, so the tab would ask for input it has had.
+        if live.tab.attention == attention.NEEDS_INPUT:
+            live.tab.attention = attention.NO_ATTENTION
         if not live.worktree_after_trust:
             return
         live.worktree_after_trust = False

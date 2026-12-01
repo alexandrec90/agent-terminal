@@ -95,7 +95,7 @@ export class AppBar {
         this.restart({ update: false, keep_sessions: false });
       });
       go.title = "Ends every agent, restarts the app, and resumes each session.";
-      rows.push(row("Running sessions use the previous session host.", go));
+      rows.push(row("Older sessions use the previous session host until they end.", go));
     }
     return rows;
   }

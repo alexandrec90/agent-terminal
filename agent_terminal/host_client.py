@@ -14,6 +14,7 @@ import sys
 import time
 import uuid
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 
 from agent_terminal.detached import spawn_detached
@@ -27,6 +28,7 @@ from agent_terminal.host_protocol import (
     encode,
     host_build,
     read_address,
+    remove_address,
 )
 from agent_terminal.pty_session import SpawnError
 from agent_terminal.sessions import LocalSessions, OnExit, OnOutput, Session, Survivor
@@ -60,6 +62,11 @@ class HostConnection:
         self._read_task: asyncio.Task[None] | None = None
         self._closing = False
         self.welcome: dict[str, Any] = {}
+        # The processes the welcome listed as running that have not exited or been closed
+        # since. Kept for an older host, which takes no new ones: when none is left,
+        # `on_idle` is called, once.
+        self.live: set[str] = set()
+        self.on_idle: Callable[[], None] | None = None
 
     async def open(
         self, address: HostAddress, wait_seconds: float = CONNECT_SECONDS
@@ -79,6 +86,9 @@ class HostConnection:
             writer.close()
             raise HostError("the host did not welcome this app")
         self.welcome = welcome
+        self.live = {
+            str(summary["key"]) for summary in welcome.get("sessions", []) if summary.get("alive")
+        }
         self._read_task = self._loop.create_task(self._read())
         return welcome
 
@@ -123,6 +133,15 @@ class HostConnection:
         """Stop handing on a process's events."""
         self._listeners.pop(key, None)
         self._unclaimed.pop(key, None)
+        self._ended(key)
+
+    def _ended(self, key: str) -> None:
+        if key not in self.live:
+            return
+        self.live.discard(key)
+        if not self.live and self.on_idle is not None:
+            on_idle, self.on_idle = self.on_idle, None
+            on_idle()
 
     async def close(self) -> None:
         """Disconnect on purpose: the host keeps every process."""
@@ -168,6 +187,8 @@ class HostConnection:
             self._unclaimed.setdefault(key, []).append(message)
         else:
             listener.host_event(message)
+        if kind == "exit":
+            self._ended(key)
 
     def _lost(self) -> None:
         """The connection ended. Unless the app ended it, the host has gone, and every
@@ -182,6 +203,8 @@ class HostConnection:
         for listener in list(self._listeners.values()):
             listener.host_event({"type": "exit", "code": None})
         self._listeners.clear()
+        for key in list(self.live):
+            self._ended(key)
 
 
 class RemoteSession:
@@ -266,16 +289,16 @@ class RemoteSession:
             self._on_exit(int(code) if code is not None else None)
 
 
-def launch_host(settings: Settings) -> int:
-    """Start a host for this data directory, detached from the app."""
+def launch_host(settings: Settings, build: str) -> int:
+    """Start the host of `build` for this data directory, detached from the app."""
     argv = [
         sys.executable,
         "-m",
         "agent_terminal.host",
         "--address-file",
-        str(settings.host_address_file),
+        str(settings.host_address_file_for(build)),
         "--lock-file",
-        str(settings.host_lock_file),
+        str(settings.host_lock_file_for(build)),
         "--log-file",
         str(settings.host_log_file),
         "--orphan-seconds",
@@ -286,14 +309,18 @@ def launch_host(settings: Settings) -> int:
 
 class HostSessions:
     """The `SessionSource` that keeps processes in the host. If the host cannot be had,
-    it says so in the log and keeps them here instead, as before the host existed."""
+    it says so in the log and keeps them here instead, as before the host existed.
+
+    New processes go to the host of the code on disk now. A host of older code, which an
+    update leaves running, keeps only the processes it already has, and is ended once
+    none of them is left: a new tab never starts in it, so it cannot outlive them."""
 
     def __init__(
         self,
         settings: Settings,
         loop: asyncio.AbstractEventLoop,
         fallback: LocalSessions | None = None,
-        launch: Callable[[Settings], int] = launch_host,
+        launch: Callable[[Settings, str], int] = launch_host,
         build: Callable[[], str] = host_build,
         connect_seconds: float = CONNECT_SECONDS,
     ) -> None:
@@ -303,55 +330,90 @@ class HostSessions:
         self._launch = launch
         self._build = build
         self._connect_seconds = connect_seconds
+        # Where new processes start.
         self._connection: HostConnection | None = None
-        self._stale = False
+        # Hosts of older code, kept until their last process ends.
+        self._draining: list[HostConnection] = []
+        # Which host holds each survivor, by key.
+        self._owners: dict[str, HostConnection] = {}
+        self._tasks: set[asyncio.Task[None]] = set()
+        # The host build this app wants, read once as it connects.
+        self._own_build = ""
+        # Told when `status` changes on its own: an older host was ended.
+        self.on_change: Callable[[], None] | None = None
 
     @property
     def connected(self) -> bool:
         return self._connection is not None and not self._connection.closed
 
-    async def connect(self) -> None:
-        """Reach the running host, or start one. Never raises: a failure falls back."""
-        try:
-            self._connection = await self._connect()
-        except (HostError, OSError, TimeoutError) as exc:
-            log.error("no session host (%s); every tab will end with the window", exc)
-            self._connection = None
-            return
-        self._stale = self._connection.welcome.get("build") != self._build()
-        if self._stale:
-            log.info("the session host predates this app's code")
+    def _connections(self) -> list[HostConnection]:
+        """Every host held, the older first."""
+        current = [self._connection] if self._connection is not None else []
+        return [*self._draining, *current]
 
-    async def _connect(self) -> HostConnection:
-        address = read_address(self._settings.host_address_file)
-        if address is not None and address.protocol != PROTOCOL:
-            log.warning("the session host speaks protocol %d; replacing it", address.protocol)
-            await self._retire(address)
-            address = None
-        if address is not None:
+    async def connect(self) -> None:
+        """Reach the running hosts, and start one of this build if none is. Never raises:
+        a failure falls back to an older host, or to the app itself."""
+        build = self._own_build = self._build()
+        found = await self._reach_published()
+        current = [c for c in found if c.welcome.get("build") == build]
+        older = [c for c in found if c.welcome.get("build") != build]
+        if current:
+            self._connection = current.pop()
+            older.extend(current)
+        else:
+            try:
+                self._connection = await self._start_host(build)
+            except (HostError, OSError, TimeoutError) as exc:
+                if not older:
+                    log.error("no session host (%s); every tab will end with the window", exc)
+                    return
+                log.error("no session host of this build (%s); new tabs use an older one", exc)
+                self._connection = older.pop()
+        for connection in older:
+            log.info("an older session host holds %d processes", len(connection.live))
+            self._drain(connection)
+
+    async def _reach_published(self) -> list[HostConnection]:
+        """A connection to every published host that answers. One on another protocol
+        is asked to end; one that does not answer has its address taken down."""
+        found = []
+        for path in self._settings.host_address_files():
+            address = read_address(path)
+            if address is None:
+                continue
+            if address.protocol != PROTOCOL:
+                log.warning("the session host speaks protocol %d; replacing it", address.protocol)
+                await self._retire_address(address)
+                continue
             connection = HostConnection(self._loop)
             try:
                 await connection.open(address, self._connect_seconds)
             except (HostError, OSError, TimeoutError) as exc:
-                log.info("the published host did not answer (%s); starting one", exc)
-            else:
-                return connection
-        await self._loop.run_in_executor(None, self._launch, self._settings)
-        fresh = await self._new_address(address)
+                log.info("the host published in %s did not answer (%s)", path.name, exc)
+                remove_address(path, address.pid)
+                continue
+            found.append(connection)
+        return found
+
+    async def _start_host(self, build: str) -> HostConnection:
+        path = self._settings.host_address_file_for(build)
+        await self._loop.run_in_executor(None, self._launch, self._settings, build)
+        fresh = await self._new_address(path, read_address(path))
         connection = HostConnection(self._loop)
         await connection.open(fresh, self._connect_seconds)
         return connection
 
-    async def _new_address(self, old: HostAddress | None) -> HostAddress:
+    async def _new_address(self, path: Path, old: HostAddress | None) -> HostAddress:
         deadline = time.monotonic() + self._connect_seconds
         while time.monotonic() < deadline:
-            address = read_address(self._settings.host_address_file)
+            address = read_address(path)
             if address is not None and (old is None or address.token != old.token):
                 return address
             await asyncio.sleep(POLL_SECONDS)
         raise HostError(f"no host appeared in {self._connect_seconds:.0f}s")
 
-    async def _retire(self, address: HostAddress) -> None:
+    async def _retire_address(self, address: HostAddress) -> None:
         """Ask a host from another protocol to end. `hello` and `shutdown` mean the same
         in every version, which is all this needs."""
         connection = HostConnection(self._loop)
@@ -363,6 +425,33 @@ class HostSessions:
         finally:
             await connection.close()
 
+    def _drain(self, connection: HostConnection) -> None:
+        """Keep an older host only while one of its processes runs."""
+        self._draining.append(connection)
+        if not connection.live:
+            self._schedule_retire(connection)
+        else:
+            connection.on_idle = lambda: self._schedule_retire(connection)
+
+    def _schedule_retire(self, connection: HostConnection) -> None:
+        task = self._loop.create_task(self._retire(connection))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _retire(self, connection: HostConnection) -> None:
+        """End an older host none of whose processes is left running."""
+        if connection not in self._draining:
+            return
+        self._draining.remove(connection)
+        log.info("ending the older session host: none of its processes runs")
+        try:
+            await connection.request({"type": "shutdown"})
+        except HostError as exc:
+            log.info("older host shutdown: %s", exc)
+        await connection.close()
+        if self.on_change is not None:
+            self.on_change()
+
     def new(self, tab_id: str, on_output: OnOutput, on_exit: OnExit) -> Session:
         """A process that has not started yet."""
         if self._connection is None:
@@ -373,30 +462,33 @@ class HostSessions:
         return session
 
     async def survivors(self) -> dict[str, Survivor]:
-        """The host's processes, by tab. A tab with more than one, which only a crash
-        halfway through replacing its process leaves, keeps the newest."""
-        if self._connection is None:
-            return {}
-        newest: dict[str, dict[str, Any]] = {}
-        for summary in self._connection.welcome.get("sessions", []):
-            older = newest.get(summary["tab_id"])
-            if older is not None:
-                await self._close_key(older["key"])
-            newest[summary["tab_id"]] = summary
+        """The hosts' processes, by tab. A tab with more than one, which only a crash
+        halfway through replacing its process leaves, keeps the newest: the one in the
+        newest host, else the one its host listed last."""
+        newest: dict[str, tuple[HostConnection, dict[str, Any]]] = {}
+        for connection in self._connections():
+            for summary in connection.welcome.get("sessions", []):
+                older = newest.get(summary["tab_id"])
+                if older is not None:
+                    self._owners[str(older[1]["key"])] = older[0]
+                    await self._close_key(str(older[1]["key"]))
+                newest[summary["tab_id"]] = (connection, summary)
         found: dict[str, Survivor] = {}
-        for tab_id, summary in newest.items():
+        for tab_id, (connection, summary) in newest.items():
+            key = str(summary["key"])
             try:
-                reply = await self._connection.request({"type": "replay", "key": summary["key"]})
+                reply = await connection.request({"type": "replay", "key": key})
             except HostError as exc:
-                log.warning("could not replay %s: %s", summary["key"], exc)
+                log.warning("could not replay %s: %s", key, exc)
                 continue
+            self._owners[key] = connection
             screen = str(reply.get("screen", ""))
             unread_from = max(int(reply.get("remembered", 0)) - int(reply.get("start", 0)), 0)
             # A host older than `modes` sends none, and its replays stay as they were.
             modes = str(reply.get("modes", ""))
             found[tab_id] = Survivor(
                 tab_id=tab_id,
-                key=str(summary["key"]),
+                key=key,
                 alive=bool(summary["alive"]),
                 exit_code=summary.get("exit_code"),
                 state=dict(reply.get("state") or {}),
@@ -408,17 +500,18 @@ class HostSessions:
 
     def adopt(self, survivor: Survivor, on_output: OnOutput, on_exit: OnExit) -> Session:
         """Take a survivor on, handing over whatever it did since its screen was read."""
-        if self._connection is None:
+        connection = self._owners.get(survivor.key, self._connection)
+        if connection is None:
             raise LookupError("not connected to the session host")
         session = RemoteSession(
-            self._connection,
+            connection,
             survivor.key,
             survivor.tab_id,
             on_output,
             on_exit,
             offset=survivor.end,
         )
-        for event in self._connection.listen(survivor.key, session):
+        for event in connection.listen(survivor.key, session):
             if event["type"] == "exit" or int(event.get("end", 0)) > survivor.end:
                 session.host_event(event)
         if not survivor.alive:
@@ -430,32 +523,40 @@ class HostSessions:
         await self._close_key(survivor.key)
 
     async def _close_key(self, key: str) -> None:
-        if self._connection is None:
+        connection = self._owners.pop(key, self._connection)
+        if connection is None:
             return
-        self._connection.forget(key)
         try:
-            await self._connection.request({"type": "close", "key": key})
+            await connection.request({"type": "close", "key": key})
         except HostError as exc:
             log.info("close of %s: %s", key, exc)
+        # After the close is answered: forgetting the last process of an older host
+        # ends that host, which must not happen with the close still on its way.
+        connection.forget(key)
 
     async def detach(self) -> None:
-        """Leave every process running in the host, for the next app."""
-        if self._connection is not None:
-            # A session's messages go out on the loop's next turn: `remember` above all
-            # must reach the host before the socket closes.
-            await asyncio.sleep(0)
-            await self._connection.close()
+        """Leave every process running in its host, for the next app."""
+        if self._connection is None and not self._draining:
+            return
+        # A session's messages go out on the loop's next turn: `remember` above all
+        # must reach the host before the socket closes.
+        await asyncio.sleep(0)
+        for connection in self._connections():
+            await connection.close()
 
     async def shutdown(self) -> None:
-        """End the host. The runner has already closed every process."""
-        if self._connection is None:
-            return
-        try:
-            await self._connection.request({"type": "shutdown"})
-        except HostError as exc:
-            log.info("host shutdown: %s", exc)
-        await self._connection.close()
+        """End every host. The runner has already closed every process."""
+        for connection in self._connections():
+            connection.on_idle = None
+            try:
+                await connection.request({"type": "shutdown"})
+            except HostError as exc:
+                log.info("host shutdown: %s", exc)
+            await connection.close()
 
     def status(self) -> dict[str, Any]:
-        """Whether a restart keeps the processes, and whether the host is out of date."""
-        return {"kept": self._connection is not None, "stale": self._stale}
+        """Whether a restart keeps the processes, and whether an older host still holds
+        some of them, or holds the new ones too, having been all there was to start in."""
+        stale = any(c.welcome.get("build") != self._own_build for c in self._connections())
+        return {"kept": self._connection is not None, "stale": stale}
+

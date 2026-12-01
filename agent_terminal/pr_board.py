@@ -93,6 +93,21 @@ def branch_pairs(facts: Iterable[TabFacts]) -> list[tuple[Path | None, str | Non
     return pairs
 
 
+def find_open_prompts(
+    settings: Settings, repository: Path, open_prs: list[PullRequest]
+) -> dict[tuple[Path, int], OpenPrompt]:
+    """The session found in the worktree each open PR's branch is checked out in.
+    Blocking."""
+    trees = gitinfo.worktrees(repository)
+    found: dict[tuple[Path, int], OpenPrompt] = {}
+    for pr in open_prs:
+        tree = trees.get(pr.head)
+        prompt = find_prompt(settings, tree) if tree else None
+        if tree and prompt:
+            found[(repository, pr.number)] = OpenPrompt(tree, prompt)
+    return found
+
+
 class PrBoard:
     """Keeps the PR picture current. `pr_requests.py` acts on it."""
 
@@ -295,41 +310,28 @@ class PrBoard:
         """Ask GitHub about one repository, or all of them."""
         if self._gh_missing:
             return
-        targets = [repository] if repository else await self._all_repositories()
+        if repository:
+            targets = [repository]
+        else:
+            targets = await self._loop.run_in_executor(None, self.repositories)
         limit = asyncio.Semaphore(GH_CONCURRENCY)
 
         async def one(target: Path) -> None:
             async with limit:
-                await self._refresh_repository(target)
+                open_prs = await self._ask(self._gh.list_open, target)
+                if open_prs is None:
+                    return
+                self._open[target] = open_prs
+                found = await self._loop.run_in_executor(
+                    None, find_open_prompts, self._settings, target, open_prs
+                )
+                for key in [key for key in self._prompts if key[0] == target]:
+                    del self._prompts[key]
+                self._prompts.update(found)
 
         await asyncio.gather(*(one(target) for target in targets))
         await self.look_up_branches(branch_pairs(self._facts.values()))
         self._links.changed()
-
-    async def _all_repositories(self) -> list[Path]:
-        return await self._loop.run_in_executor(None, self.repositories)
-
-    async def _refresh_repository(self, repository: Path) -> None:
-        open_prs = await self._ask(self._gh.list_open, repository)
-        if open_prs is None:
-            return
-        self._open[repository] = open_prs
-        found = await self._loop.run_in_executor(None, self._find_prompts, repository, open_prs)
-        for number in [key for key in self._prompts if key[0] == repository]:
-            del self._prompts[number]
-        self._prompts.update(found)
-
-    def _find_prompts(
-        self, repository: Path, open_prs: list[PullRequest]
-    ) -> dict[tuple[Path, int], OpenPrompt]:
-        trees = gitinfo.worktrees(repository)
-        found: dict[tuple[Path, int], OpenPrompt] = {}
-        for pr in open_prs:
-            tree = trees.get(pr.head)
-            prompt = find_prompt(self._settings, tree) if tree else None
-            if tree and prompt:
-                found[(repository, pr.number)] = OpenPrompt(tree, prompt)
-        return found
 
     async def look_up_branches(self, pairs: Iterable[tuple[Path | None, str | None]]) -> None:
         """Find the PR of each `(repository, branch)` that heads no open one: merged,

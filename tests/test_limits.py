@@ -67,7 +67,7 @@ def user_record(text: str = "resume", **fields: Any) -> dict[str, Any]:
 
 
 # Written between turns, after the conversation records: none of them is one.
-NOISE = [
+NOISE: list[dict[str, Any]] = [
     {"type": "system", "subtype": "turn_duration", "isSidechain": False},
     {"type": "data-flow-records", "v": 1, "records": []},
     {"type": "api-request-blob", "message": {"role": "user", "content": "x" * 5000}},
@@ -384,6 +384,16 @@ def test_codex_and_a_tab_with_no_session_are_not_read(tmp_path):
         assert fresh.limited_until is None
 
     run(tmp_path, body)
+
+
+def test_session_limited_until_reads_the_sessions_own_transcript(tmp_path):
+    path = write_transcript(
+        tmp_path / "projects" / "C--p" / "s-x.jsonl", user_record(), limit_record(), *NOISE
+    )
+    until = module.session_limited_until(tmp_path, "s-x")
+    assert until is not None
+    assert until == module.limited_until(path)
+    assert module.session_limited_until(tmp_path, "s-never-written") is None
 
 
 def test_a_tab_closed_during_the_read_is_left_alone(tmp_path, monkeypatch):

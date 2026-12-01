@@ -148,7 +148,7 @@ def describe(limits: list[Limit] | None) -> dict[str, Any]:
 
 def fetch(url: str, token: str) -> str:
     """The endpoint's reply. Blocking."""
-    request = urllib.request.Request(
+    request = urllib.request.Request(  # noqa: S310 - the URL is the user's own setting; the e2e tests give a file
         url, headers={"Authorization": f"Bearer {token}", "anthropic-beta": BETA}
     )
     try:

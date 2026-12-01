@@ -29,6 +29,11 @@ FAKE_AGENT = Path(__file__).with_name("fake-agent.ps1")
 FAKE_GH = Path(__file__).with_name("fake-gh.cmd")
 WM_CLOSE = 0x0010
 WAIT_SECONDS = 25.0
+# The first window a run opens: WebView2's first start on a freshly imaged runner. On
+# a34f92d (run 46768859268) the first two launches of the run never showed a window in
+# 25 s each, one with the DevTools port silent and one at `about:blank`, and the next 51,
+# each with a profile of its own, appeared in seconds: the cost is the runtime's, once.
+COLD_START_SECONDS = 90.0
 POLL_SECONDS = 0.1
 GIT_IDENTITY = {
     "GIT_AUTHOR_NAME": "Test",
@@ -38,6 +43,28 @@ GIT_IDENTITY = {
 }
 # Where each run's fake Claude home sits: straight under the system temp directory.
 CLAUDE_HOMES = "at-ch"
+
+
+class FirstLaunch:
+    """How long a launch may take to show its window: `cold` seconds for the first launch
+    of the run, `WAIT_SECONDS` for every later one.
+
+    Spent by the first launch whether its window came or not, so a window that never
+    comes fails each later test in `WAIT_SECONDS`, not `cold`, and a broken run stays short.
+    """
+
+    def __init__(self, cold: float = COLD_START_SECONDS) -> None:
+        self.cold = cold
+        self.spent = False
+
+    def seconds(self) -> float:
+        if self.spent:
+            return WAIT_SECONDS
+        self.spent = True
+        return max(self.cold, WAIT_SECONDS)
+
+
+LAUNCH = FirstLaunch()
 
 
 def claude_home(base: Path) -> Path:
@@ -454,7 +481,8 @@ class App:
         return no_window(what, seen, self._logs(), renderers())
 
     def _page_url(self, watch_process: bool = True) -> str:
-        deadline = time.monotonic() + WAIT_SECONDS
+        seconds = LAUNCH.seconds()
+        deadline = time.monotonic() + seconds
         seen = "nothing: the port never answered"
         while time.monotonic() < deadline:
             if watch_process and self.process is not None and self.process.poll() is not None:
@@ -475,7 +503,8 @@ class App:
                 if seen.startswith("nothing"):
                     seen = f"nothing: the port never answered ({error})"
             time.sleep(0.2)
-        raise AssertionError(self._no_window("the window never appeared", seen))
+        what = f"the window never appeared in {seconds:g} s"
+        raise AssertionError(self._no_window(what, seen))
 
     def _launch(self) -> str:
         self.base.mkdir(parents=True, exist_ok=True)

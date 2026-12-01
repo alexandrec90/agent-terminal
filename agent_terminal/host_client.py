@@ -559,4 +559,3 @@ class HostSessions:
         some of them, or holds the new ones too, having been all there was to start in."""
         stale = any(c.welcome.get("build") != self._own_build for c in self._connections())
         return {"kept": self._connection is not None, "stale": stale}
-

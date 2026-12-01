@@ -318,7 +318,10 @@ def test_main_under_ci_selects_the_ci_tier(checkout, monkeypatch):
     assert e2e.main(["--ci"], run=fake_pytest(checkout, junit, 0, seen)) == 0
     argv = seen["argv"]
     assert isinstance(argv, list)
-    assert argv[argv.index("-m", 2) + 1] == "ci_e2e"
+    # After `pytest`, not at a fixed offset: the interpreter is `uv run ... python` in a
+    # tree with no `.venv`, as `checkout` is, and one word where there is one.
+    after = argv[argv.index("pytest") + 1 :]
+    assert after[after.index("-m") + 1] == "ci_e2e"
     assert "--ci" not in argv
     assert "tests" in argv
 

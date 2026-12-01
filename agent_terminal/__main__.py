@@ -67,11 +67,18 @@ def close_window(picker: FolderPicker) -> None:
         picker.window.destroy()
 
 
-def run_window(url: str, picker: FolderPicker, busy: Callable[[], list[str] | None]) -> None:
+def run_window(
+    url: str,
+    picker: FolderPicker,
+    busy: Callable[[], list[str] | None],
+    debug_port: int | None = None,
+) -> None:
     """Show the page, returning when the window closes; closing on a busy agent asks
     first. `webview` is imported here because it needs the Windows runtime the suite
-    does not have."""
+    does not have. `debug_port` opens WebView2's DevTools on it, for the e2e driver."""
     webview = importlib.import_module("webview")
+    if debug_port is not None:
+        webview.settings["REMOTE_DEBUGGING_PORT"] = debug_port
     # Before the window: the taskbar reads the identity when the button is created.
     claim_taskbar_identity()
     picker.window = webview.create_window(
@@ -109,7 +116,7 @@ def main() -> int:
     )
     try:
         backend.start()
-        run_window(backend.url, picker, backend.busy_tabs)
+        run_window(backend.url, picker, backend.busy_tabs, settings.debug_port)
     except Exception:
         log.exception("agent terminal failed")
         raise

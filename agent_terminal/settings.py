@@ -76,6 +76,10 @@ class Settings(BaseSettings):
     update_branch: str = "main"
     # How often to ask `origin` whether there is an update. A fetch each time.
     update_check_seconds: float = 1800.0
+    # WebView2's DevTools port, which the e2e driver attaches to. Handed to pywebview
+    # rather than left to `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, which the hosted
+    # Windows runner's WebView2 never opened a port for. None opens none.
+    debug_port: int | None = None
 
     @property
     def devkit_root(self) -> Path:

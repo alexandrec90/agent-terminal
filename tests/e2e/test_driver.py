@@ -7,7 +7,16 @@ import tempfile
 from typing import Any
 
 import pytest
-from driver import LOG_TAIL_LINES, App, Window, claude_home, no_window, tail, truthy
+from driver import (
+    LOG_TAIL_LINES,
+    App,
+    DevToolsError,
+    Window,
+    claude_home,
+    no_window,
+    tail,
+    truthy,
+)
 
 
 class Page:
@@ -49,6 +58,60 @@ def test_wait_gives_up_naming_what_it_waited_for(monkeypatch):
     monkeypatch.setattr("driver.WAIT_SECONDS", 0)
     with pytest.raises(AssertionError, match="timed out waiting for the list: n"):
         asyncio.run(Window(Page()).wait("n", "the list"))
+
+
+class Reloading(Page):
+    """A page DevTools refuses to evaluate in `refusals` times, as between documents."""
+
+    def __init__(self, refusals: int, *seen: dict[str, Any]) -> None:
+        super().__init__(*seen)
+        self.refusals = refusals
+
+    async def receive_json(self) -> dict[str, Any]:
+        if self.refusals:
+            self.refusals -= 1
+            return {"id": self.sent[-1]["id"], "error": {"message": "context was destroyed"}}
+        return await super().receive_json()
+
+
+def test_wait_asks_again_while_the_page_changes_document(monkeypatch):
+    monkeypatch.setattr("driver.POLL_SECONDS", 0)
+    page = Reloading(2, {"truthy": True, "value": 1})
+    assert asyncio.run(Window(page).wait("n", "n")) == 1
+    assert len(page.sent) == 3
+
+
+def test_wait_that_times_out_refused_says_what_refused_it(monkeypatch):
+    monkeypatch.setattr("driver.POLL_SECONDS", 0)
+    monkeypatch.setattr("driver.WAIT_SECONDS", 0.05)
+    with pytest.raises(AssertionError, match=r"last refused: Runtime\.evaluate: .*destroyed"):
+        asyncio.run(Window(Reloading(10**6)).wait("n", "the page"))
+
+
+def test_a_script_that_throws_is_not_taken_for_a_page_between_documents():
+    class Throwing(Page):
+        async def receive_json(self) -> dict[str, Any]:
+            return {"id": self.sent[-1]["id"], "result": {"exceptionDetails": {"text": "boom"}}}
+
+    with pytest.raises(RuntimeError, match="boom") as raised:
+        asyncio.run(Window(Throwing()).wait("n", "n"))
+    assert not isinstance(raised.value, DevToolsError)
+
+
+def test_block_urls_blocks_uncached_and_an_empty_list_lifts_it():
+    page = Page({}, {}, {}, {}, {}, {})
+    window = Window(page)
+    asyncio.run(window.block_urls(["*vendor/xterm.js"]))
+    asyncio.run(window.block_urls([]))
+    calls = [(m["method"], m["params"]) for m in page.sent]
+    assert calls == [
+        ("Network.enable", {}),
+        ("Network.setCacheDisabled", {"cacheDisabled": True}),
+        ("Network.setBlockedURLs", {"urls": ["*vendor/xterm.js"]}),
+        ("Network.enable", {}),
+        ("Network.setCacheDisabled", {"cacheDisabled": False}),
+        ("Network.setBlockedURLs", {"urls": []}),
+    ]
 
 
 def test_no_window_names_what_the_port_said_and_each_logs_tail(tmp_path):

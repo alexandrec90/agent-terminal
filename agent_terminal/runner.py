@@ -214,6 +214,10 @@ class TabRunner:
             return
         live.size = size
         launch = await self._loop.run_in_executor(None, self._first_launch, live, prompt)
+        if live.awaiting_trust:
+            # The page drew the tab before this was known, and nothing else is bound to
+            # tell it: the PR board's scan, which usually did, emits only what changed.
+            self._events.changed()
         await self._run(live, launch)
 
     def _first_launch(self, live: LiveTab, prompt: str | None = None) -> agents.Launch:

@@ -756,6 +756,27 @@ def test_a_script_error_on_the_page_reaches_the_app_log(tmp_path):
     scenario(tmp_path, body)
 
 
+def test_a_vendored_script_that_did_not_run_reloads_the_page_and_says_why(tmp_path):
+    """Seen on the hosted runner: `xterm.js` never ran, and the page stayed blank."""
+
+    async def body(app: App, window: Window) -> None:
+        await window.block_urls(["*vendor/xterm.js"])
+        await window.js("location.reload()")
+        tries = "Number(sessionStorage.getItem('agent-terminal:vendor-reloads'))"
+        await window.wait(f"{tries} >= 1", "a reload for the missing script")
+        await window.block_urls([])
+        await window.wait("window.__agentTerminal?.ready()", "the page")
+        assert await window.js(f"{tries}") == 0, "a page that loaded kept counting"
+        deadline = asyncio.get_running_loop().time() + 10
+        while "loaded after" not in app_log(app):
+            if asyncio.get_running_loop().time() > deadline:
+                pytest.fail(f"the reload never reached the log:\n{app_log(app)}")
+            await asyncio.sleep(0.2)
+        assert "vendored scripts did not run: vendor/xterm.js" in app_log(app)
+
+    scenario(tmp_path, body)
+
+
 def test_a_folder_outside_git_says_why_and_can_be_made_ready(tmp_path):
     async def body(_app: App, window: Window) -> None:
         (tmp_path / "projects" / "beta" / "kept.txt").write_text("x", encoding="utf-8")

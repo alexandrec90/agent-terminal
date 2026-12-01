@@ -1497,6 +1497,20 @@ async def test_a_plain_untrusted_tab_keeps_its_one_process(rig):
 
 
 @run
+async def test_the_page_hears_a_tab_awaits_trust_without_the_pr_board(rig, monkeypatch):
+    """The board's scan emits only what changed, so it may say nothing after a start."""
+
+    async def silent_scan() -> None:
+        return None
+
+    monkeypatch.setattr(rig.manager.board, "scan", silent_scan)
+    distrust(rig)
+    await rig.hello()
+    await rig.create()
+    assert rig.tabs()[0]["awaiting_trust"] is True
+
+
+@run
 async def test_codex_asks_for_itself_so_its_worktree_runs_straight_away(rig):
     rig.make_repository()
     distrust(rig)

@@ -177,6 +177,7 @@ class RecordingWebview:
     def __init__(self) -> None:
         self.created: dict[str, Any] = {}
         self.started: dict[str, Any] = {}
+        self.settings: dict[str, Any] = {"REMOTE_DEBUGGING_PORT": None}
 
     def create_window(self, title, url, **options):
         self.created = {"title": title, "url": url, **options}
@@ -204,6 +205,14 @@ class TestRunWindow:
     def test_the_window_wears_the_app_icon(self, webview):
         run_window("http://127.0.0.1:1/", FolderPicker(), no_busy_tabs)
         assert webview.started["icon"] == str(APP_ICON)
+
+    def test_no_debugging_port_is_opened_unless_asked(self, webview):
+        run_window("http://127.0.0.1:1/", FolderPicker(), no_busy_tabs)
+        assert webview.settings["REMOTE_DEBUGGING_PORT"] is None
+
+    def test_a_debugging_port_asked_for_is_handed_to_webview2(self, webview):
+        run_window("http://127.0.0.1:1/", FolderPicker(), no_busy_tabs, debug_port=9333)
+        assert webview.settings["REMOTE_DEBUGGING_PORT"] == 9333
 
     def test_closing_on_a_busy_agent_asks_and_can_be_cancelled(self, webview):
         run_window("http://127.0.0.1:1/", FolderPicker(), lambda: ["repo: Fix the bug"])

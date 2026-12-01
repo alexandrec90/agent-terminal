@@ -45,6 +45,8 @@ if (missing.length === 0) {
   if (note) reportProblem(`${note}; loaded after ${tries} reload(s)`);
 } else {
   const what = `vendored scripts did not run: ${missing.join("; ")}`;
+  // This module has dealt with it: the watchdog in `index.html` must not count it again.
+  window.__agentTerminalHandled = true;
   if (tries < MAX_RELOADS) {
     sessionStorage.setItem(TRIES_KEY, String(tries + 1));
     sessionStorage.setItem(NOTE_KEY, what);

@@ -144,6 +144,21 @@ def no_window(what: str, seen: str, logs: list[Path], processes: str = "") -> st
     return "\n".join(parts)
 
 
+# What the page itself knows of why it never had its state: an empty app log says only
+# that it never sent a message. Which module ran, how far the document got, what the
+# reload guard counted, and every script or socket request that did not come back whole.
+PAGE_FACTS = (
+    "JSON.stringify({"
+    " readyState: document.readyState,"
+    " modulesRan: typeof window.__agentTerminal === 'object',"
+    " reloads: sessionStorage.getItem('agent-terminal:vendor-reloads'),"
+    " note: sessionStorage.getItem('agent-terminal:vendor-note'),"
+    " requests: performance.getEntriesByType('resource').map((e) =>"
+    "  `${new URL(e.name).pathname} ${e.responseStatus ?? '?'} ${e.decodedBodySize}B`)"
+    "})"
+)
+
+
 class DevToolsError(RuntimeError):
     """DevTools refused a call, as it does an evaluation while the page changes document.
     A script that throws in the page is a plain `RuntimeError` from `Window.js`."""
@@ -192,6 +207,14 @@ class Window:
                     return seen.get("value")
             await asyncio.sleep(POLL_SECONDS)
         raise AssertionError(f"timed out waiting for {what}: {expression}{refused}")
+
+    async def page_facts(self) -> str:
+        """`PAGE_FACTS`, or why the page could not say: it is asked only once a wait has
+        already failed, so it must not raise in place of that failure."""
+        try:
+            return str(await self.js(PAGE_FACTS))
+        except (RuntimeError, OSError, TypeError) as error:
+            return f"(the page could not say: {error})"
 
     async def click(self, selector: str) -> None:
         await self.js(f"document.querySelector({json.dumps(selector)}).click()")
@@ -260,6 +283,12 @@ class Window:
         await self._call("Network.enable")
         await self._call("Network.setCacheDisabled", cacheDisabled=bool(patterns))
         await self._call("Network.setBlockedURLs", urls=patterns)
+
+    async def before_each_document(self, script: str) -> None:
+        """Run `script` in every document the page loads from now on, before its own.
+        For what `block_urls` cannot reach: DevTools does not block a WebSocket."""
+        await self._call("Page.enable")
+        await self._call("Page.addScriptToEvaluateOnNewDocument", source=script)
 
     async def unreachable(self) -> list[str]:
         """Each part of the top-most layer the user could not scroll to and click."""
@@ -465,7 +494,8 @@ class App:
         except AssertionError as error:
             # The app's own logs say why its first state never came; without them a CI
             # run shows only the timeout, and its temp folder is thrown away.
-            seen = f"{debugger}, attached, but the page never had its state"
+            facts = await self.window.page_facts()
+            seen = f"{debugger}, attached, but the page never had its state: {facts}"
             raise AssertionError(no_window(str(error), seen, self._logs())) from error
         return self.window
 

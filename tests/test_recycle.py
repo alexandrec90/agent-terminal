@@ -121,3 +121,10 @@ def test_nothing_is_deleted_off_windows(monkeypatch, tmp_path):
     with pytest.raises(OSError, match="only on Windows"):
         recycle.send_to_recycle_bin(tmp_path)
     assert tmp_path.exists()
+
+
+def test_off_windows_nothing_is_known_to_refuse_a_delete(monkeypatch, tmp_path):
+    # Reaching for `ctypes.WinDLL` here would raise: it does not exist off Windows.
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delattr(recycle.ctypes, "WinDLL", raising=False)
+    assert recycle.delete_refusal(str(tmp_path)) == 0

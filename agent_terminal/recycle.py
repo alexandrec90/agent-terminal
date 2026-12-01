@@ -82,7 +82,10 @@ def delete_request(paths: ctypes.Array[ctypes.c_wchar]) -> FileOperation:
 
 def delete_refusal(path: str) -> int:
     """The Win32 error Windows gives for opening `path` for deletion, or 0 if it would
-    allow it. Opens a handle and closes it; deletes nothing."""
+    allow it. Opens a handle and closes it; deletes nothing. Elsewhere there is no Win32
+    to ask, so nothing is known to refuse."""
+    if sys.platform != "win32":
+        return 0
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateFileW.restype = ctypes.c_void_p
     kernel32.CreateFileW.argtypes = [

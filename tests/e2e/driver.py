@@ -36,43 +36,57 @@ GIT_IDENTITY = {
 }
 
 
-# Every part the user acts on, in the top-most layer: an open modal dialog, else the page.
-# Each is scrolled into view the way the user would scroll to it, and must then lie inside
-# the window and be what a click at its centre lands on: not clipped, not under a sticky
-# footer, not past an edge no scroll reaches. Returns one line per part that fails.
-UNREACHABLE = """(() => {
-  const dialogs = [...document.querySelectorAll('dialog')].filter((d) => d.open);
-  const layer = dialogs.at(-1) ?? document.body;
-  const faults = [];
-  const name = (el) => el.id ? '#' + el.id
-    : `${el.tagName.toLowerCase()} "${(el.textContent || el.placeholder || '').trim().slice(0, 30)}"`;
-  const outside = (r) => r.top < 0 || r.left < 0 || r.bottom > innerHeight + 0.5
-    || r.right > innerWidth + 0.5;
-  if (layer !== document.body && outside(layer.getBoundingClientRect())) {
-    faults.push(`${name(layer)} runs past the window`);
-  }
-  const parts = layer.querySelectorAll(
-    'button, input, select, textarea, summary, a[href], label.choice, [role="option"]');
-  for (const el of parts) {
-    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
-    if (layer === document.body && el.closest('dialog')) continue;
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    const r = el.getBoundingClientRect();
-    if (r.width === 0 || r.height === 0) continue;
-    if (outside(r)) { faults.push(`${name(el)} cannot be scrolled into the window`); continue; }
-    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-    if (!hit || !(el.contains(hit) || hit.contains(el) || hit.closest('label')?.contains(el))) {
-      faults.push(`${name(el)} is covered by ${hit ? name(hit) : 'nothing'}`);
-    }
-  }
-  return faults;
-})()"""
-
-
 def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+LOG_TAIL_LINES = 40
+
+
+def tail(path: Path) -> str:
+    """The last lines of `path`, or why there are none."""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as error:
+        return f"(unreadable: {error})"
+    return "\n".join(lines[-LOG_TAIL_LINES:]) or "(empty)"
+
+
+BROWSER_PROCESSES = (
+    "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\""
+    " | Where-Object { $_.CommandLine -notmatch '--type=' }"
+    ' | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }'
+)
+
+
+def renderers() -> str:
+    """Each WebView2 browser process and the command line it was given: none means the
+    window's renderer never started, and the line shows whether it was told to open a
+    debugging port."""
+    try:
+        done = subprocess.run(
+            ["pwsh", "-NoProfile", "-Command", BROWSER_PROCESSES],  # noqa: S607 - the app's own shell, from PATH as it finds it
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"(listing them failed: {error})"
+    return done.stdout.strip() or done.stderr.strip() or "(none)"
+
+
+def no_window(what: str, seen: str, logs: list[Path], processes: str = "") -> str:
+    """Why no page could be attached to: `what` happened, what the debugging port last
+    answered, the WebView2 processes, and the tail of each of the app's `logs`, which are
+    otherwise left in a temp folder the runner throws away."""
+    parts = [what, f"the debugging port answered: {seen}"]
+    if processes:
+        parts.append(f"WebView2 processes:\n{processes}")
+    parts += [f"{log}:\n{tail(log)}" for log in logs]
+    return "\n".join(parts)
 
 
 class Window:
@@ -162,21 +176,6 @@ class Window:
                 buttons=buttons,
                 clickCount=0 if kind == "mouseMoved" else 1,
             )
-
-    async def set_viewport(self, width: int, height: int) -> None:
-        """Size the page as a window of that size would, resize event included."""
-        await self._call(
-            "Emulation.setDeviceMetricsOverride",
-            width=width,
-            height=height,
-            deviceScaleFactor=0,
-            mobile=False,
-        )
-        await self.wait(f"innerWidth === {width} && innerHeight === {height}", "the resize")
-
-    async def unreachable(self) -> list[str]:
-        """Each part of the top-most layer the user could not scroll to and click."""
-        return await self.js(UNREACHABLE)
 
     async def screenshot(self, path: Path) -> None:
         shot = await self._call("Page.captureScreenshot", format="png")
@@ -294,7 +293,7 @@ class App:
 
     def env(self) -> dict[str, str]:
         env = dict(os.environ)
-        env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={self.port}"
+        env["AGENT_TERMINAL_DEBUG_PORT"] = str(self.port)
         env["AGENT_TERMINAL_DATA_DIR"] = str(self.base / "data")
         env["AGENT_TERMINAL_PROJECTS_ROOT"] = str(self.projects)
         env["FAKE_AGENT_LOG"] = str(self.agent_log)
@@ -323,27 +322,49 @@ class App:
     def command() -> list[str]:
         return [sys.executable, "-m", "agent_terminal"]
 
+    @property
+    def log_file(self) -> Path:
+        return self.base / "data" / "agent-terminal.log"
+
+    @property
+    def output_file(self) -> Path:
+        """What the app printed: pywebview reports a renderer it could not start there,
+        not in the app's log."""
+        return self.base / "app-output.log"
+
+    def _no_window(self, what: str, seen: str) -> str:
+        return no_window(what, seen, [self.log_file, self.output_file], renderers())
+
     def _page_url(self, watch_process: bool = True) -> str:
         deadline = time.monotonic() + WAIT_SECONDS
+        seen = "nothing: the port never answered"
         while time.monotonic() < deadline:
             if watch_process and self.process is not None and self.process.poll() is not None:
-                raise AssertionError(f"app exited with {self.process.returncode}")
+                raise AssertionError(
+                    self._no_window(f"app exited with {self.process.returncode}", seen)
+                )
             try:
                 url = f"http://127.0.0.1:{self.port}/json"
                 with urllib.request.urlopen(url, timeout=1) as response:
                     targets = json.load(response)
+                seen = json.dumps(targets)
                 pages = [
                     t for t in targets if t.get("type") == "page" and "token=" in t.get("url", "")
                 ]
                 if pages:
                     return pages[0]["webSocketDebuggerUrl"]
-            except OSError:
-                pass
+            except OSError as error:
+                if seen.startswith("nothing"):
+                    seen = f"nothing: the port never answered ({error})"
             time.sleep(0.2)
-        raise AssertionError("the window never appeared")
+        raise AssertionError(self._no_window("the window never appeared", seen))
 
     def _launch(self) -> str:
-        self.process = subprocess.Popen(self.command(), cwd=ROOT, env=self.env())
+        self.base.mkdir(parents=True, exist_ok=True)
+        with self.output_file.open("ab") as output:
+            self.process = subprocess.Popen(
+                self.command(), cwd=ROOT, env=self.env(), stdout=output, stderr=output
+            )
         return self._page_url()
 
     async def _attach(self, debugger: str) -> Window:

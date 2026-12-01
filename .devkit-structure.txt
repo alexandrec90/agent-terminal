@@ -24,5 +24,3 @@ dependency::pyproject.toml::pytest-cov = 1
 dependency::pyproject.toml::pywebview = 1
 dependency::pyproject.toml::pywinpty = 1
 dependency::pyproject.toml::ruff = 1
-suppressions::scripts/notify-wrap.py = 1
-swallowed_errors::scripts/notify.py = 1

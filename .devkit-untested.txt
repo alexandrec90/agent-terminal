@@ -25,6 +25,7 @@ scripts/lint-all.py::GitFailed
 scripts/lint-all.py::applied_fixes
 scripts/lint-all.py::changed_paths
 scripts/lint-all.py::changed_python_files
+scripts/lint-all.py::clean_word
 scripts/lint-all.py::conftest_root
 scripts/lint-all.py::desktop_section
 scripts/lint-all.py::desktop_targets
@@ -48,6 +49,7 @@ scripts/lint-all.py::scope_unknown
 scripts/lint-all.py::sdk_listed
 scripts/lint-all.py::secrets_section
 scripts/lint-all.py::secrets_targets
+scripts/lint-all.py::unchecked_note
 scripts/lint-all.py::vendored
 scripts/log-wrap.py::strip_ansi
 scripts/merge-dependabot-prs.py::blocking_checks
@@ -105,6 +107,7 @@ scripts/sync-codex-hooks.py::is_redundant_handler
 scripts/sync-codex-hooks.py::port_handler
 scripts/sync-codex-hooks.py::root_expression
 scripts/sync-devkit.py::never_on_pr
+scripts/sync-devkit.py::pin_dotenv_install
 scripts/sync-devkit.py::receipt_retired_present
 scripts/sync-devkit.py::remove_retired
 scripts/sync-devkit.py::retired_present

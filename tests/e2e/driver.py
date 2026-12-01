@@ -587,10 +587,19 @@ class App:
             await self.session.close()
             self.session = None
 
+    def host_pids(self) -> list[int]:
+        """The pid of each session host publishing its address: one per host build."""
+        found = []
+        for path in sorted((self.base / "data").glob("host*.json")):
+            address = read_address(path)
+            if address is not None:
+                found.append(address.pid)
+        return found
+
     def host_pid(self) -> int | None:
         """The session host's pid while it publishes its address."""
-        address = read_address(self.base / "data" / "host.json")
-        return address.pid if address is not None else None
+        pids = self.host_pids()
+        return pids[0] if pids else None
 
     def kill(self) -> None:
         """End the app and everything under it; killing the launcher alone orphans it.
@@ -598,6 +607,6 @@ class App:
         so each is ended by its own pid."""
         if self.process is not None and self.process.poll() is None:
             kill_tree(self.process.pid)
-        for pid in (self.followed, self.host_pid()):
+        for pid in (self.followed, *self.host_pids()):
             if pid is not None:
                 kill_tree(pid)

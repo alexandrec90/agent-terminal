@@ -72,7 +72,7 @@ the window that comes back rebuilds each tab's screen from it.
 | the update is blocked, and why | Nothing to click: the checkout is on another branch, has local commits, or is dirty |
 | `Updated: abc123 → def456` | The last update worked |
 | `Update failed at …` | It names the step; the full output is in `update.log` in the data directory |
-| `Running sessions use the previous session host.` | The update changed the host itself. **Restart sessions** (two clicks) ends every agent and resumes each one |
+| `Older sessions use the previous session host until they end.` | The update changed the host itself. New tabs start in a new host; the old one ends with its last process, and the line goes. **Restart sessions** (two clicks) ends every agent now and resumes each one |
 | `This copy of the app cannot update itself…` | It was installed as a copy (`uv tool install`, `pip install`), which has no checkout to pull. Run the `.venv\Scripts\agent-terminal.exe` it names instead |
 
 The app checks `origin/main` at start and every half hour, from the checkout it runs

@@ -36,20 +36,30 @@ class Rig:
         self.launches = 0
         self.build = "b1"
 
-    def launch(self, settings: Settings) -> int:
+    def launch(self, settings: Settings, build: str) -> int:
         self.launches += 1
+        self.start_host(settings.host_address_file_for(build), build)
+        return 1
 
-        async def start() -> None:
+    def start_host(self, path: Path, build: str) -> SessionHost:
+        """A host of `build` publishing at `path`, as `host.py` would."""
+
+        async def start() -> SessionHost:
             # A fresh token each launch, as a real host has, so the app sees it is new.
             token = f"{TOKEN}{len(self.hosts)}"
-            host = SessionHost(token, "b1", self.spawner.spawn, self.spawner.kill)
+            host = SessionHost(token, build, self.spawner.spawn, self.spawner.kill)
             port = await host.serve()
-            address = HostAddress(port, token, len(self.hosts) + 1, PROTOCOL, "b1")
-            write_address(settings.host_address_file, address)
+            address = HostAddress(port, token, len(self.hosts) + 1, PROTOCOL, build)
+            write_address(path, address)
             self.hosts.append(host)
+            return host
 
-        asyncio.run_coroutine_threadsafe(start(), self.loop).result(WAIT)
-        return 1
+        return asyncio.run_coroutine_threadsafe(start(), self.loop).result(WAIT)
+
+    async def older_host(self, build: str = "b0", path: Path | None = None) -> SessionHost:
+        """A host of other code already running, as an update leaves one."""
+        where = path or self.settings.host_address_file_for(build)
+        return await asyncio.to_thread(self.start_host, where, build)
 
     def app(self) -> HostSessions:
         return HostSessions(
@@ -309,21 +319,159 @@ async def test_shutdown_ends_the_host(rig):
     await asyncio.wait_for(rig.hosts[0].finished.wait(), WAIT)
 
 
-@run
-async def test_a_host_from_older_code_is_stale(rig):
-    app = rig.app()
+async def running_in_older_host(rig, tab_id: str = "t1") -> tuple[SessionHost, RemoteSession]:
+    """An app of build b1 that started a tab's process, then went away for an update to
+    b2: the b1 host keeps running it."""
+    first = rig.app()
+    await first.connect()
+    session = await started(first, Ends(), tab_id)
+    await first.detach()
     rig.build = "b2"
+    return rig.hosts[0], session
+
+
+@run
+async def test_new_tabs_never_start_in_a_host_of_older_code(rig):
+    """The bug: after an update that changed the host, every new tab still started in the
+    old host, so it kept the old host's code for as long as any agent ran, which was
+    for good. Tabs created after the fix merged replayed without its terminal modes."""
+    older, _ = await running_in_older_host(rig)
+    app = rig.app()
     await app.connect()
+    assert rig.launches == 2, "a host of this build was started beside the old one"
+    newer = rig.hosts[1]
+    session = await started(app, Ends(), "t2")
+    assert session.key in newer.sessions
+    assert session.key not in older.sessions
     assert app.status() == {"kept": True, "stale": True}
 
 
 @run
+async def test_the_older_hosts_survivors_are_adopted_from_it(rig):
+    older, session = await running_in_older_host(rig)
+    app = rig.app()
+    await app.connect()
+    survivor = (await app.survivors())["t1"]
+    assert survivor.key == session.key
+    ends = Ends()
+    adopted = app.adopt(survivor, ends.on_output, ends.on_exit)
+    process = rig.spawner.processes[0]
+    process.reads.put("still here")
+    assert await ends.next_output() == "still here"
+    adopted.write("z")
+    await until(lambda: process.written, "input to the older host's process")
+    assert not older.finished.is_set()
+
+
+@run
+async def test_the_older_host_ends_when_its_last_process_exits(rig):
+    older, _ = await running_in_older_host(rig)
+    app = rig.app()
+    changes: list[bool] = []
+    app.on_change = lambda: changes.append(app.status()["stale"])
+    await app.connect()
+    ends = Ends()
+    app.adopt((await app.survivors())["t1"], ends.on_output, ends.on_exit)
+    rig.spawner.processes[0].finish(0)
+    await asyncio.wait_for(older.finished.wait(), WAIT)
+    assert ends.exits == [0], "the exit is reported before the host goes"
+    await until(lambda: changes, "the app bar told")
+    assert changes == [False]
+    assert app.status() == {"kept": True, "stale": False}
+    assert not rig.hosts[1].finished.is_set(), "the current host is kept"
+
+
+@run
+async def test_the_older_host_ends_when_its_last_process_is_closed(rig):
+    older, _ = await running_in_older_host(rig)
+    app = rig.app()
+    await app.connect()
+    adopted = app.adopt((await app.survivors())["t1"], print, print)
+    await asyncio.get_running_loop().run_in_executor(None, adopted.close)
+    await asyncio.wait_for(older.finished.wait(), WAIT)
+    assert rig.spawner.killed == [1000]
+    assert app.status()["stale"] is False
+
+
+@run
+async def test_the_older_host_ends_when_its_last_survivor_is_discarded(rig):
+    older, _ = await running_in_older_host(rig)
+    app = rig.app()
+    await app.connect()
+    await app.discard((await app.survivors())["t1"])
+    await asyncio.wait_for(older.finished.wait(), WAIT)
+    assert rig.spawner.killed == [1000]
+
+
+@run
+async def test_an_older_host_running_nothing_is_ended_at_once(rig):
+    first = rig.app()
+    await first.connect()
+    await started(first, Ends())
+    await first.detach()
+    rig.spawner.processes[0].finish(1)
+    await asyncio.sleep(0.05)
+    rig.build = "b2"
+    app = rig.app()
+    await app.connect()
+    await asyncio.wait_for(rig.hosts[0].finished.wait(), WAIT)
+    assert app.status() == {"kept": True, "stale": False}
+
+
+@run
+async def test_a_host_from_before_hosts_were_named_by_build_is_found(rig):
+    """The host running when this change lands published at `host.json`."""
+    older = await rig.older_host("b0", rig.settings.host_address_file)
+    legacy = HostSessions(rig.settings, rig.loop, launch=rig.launch, build=lambda: "b0")
+    await legacy.connect()
+    assert rig.launches == 0
+    await started(legacy, Ends())
+    await legacy.detach()
+    app = rig.app()
+    await app.connect()
+    assert rig.launches == 1
+    assert "t1" in await app.survivors()
+    assert app.status()["stale"] is True
+    assert not older.finished.is_set()
+
+
+@run
+async def test_an_older_host_is_used_when_no_new_one_can_start(rig):
+    older, _ = await running_in_older_host(rig)
+
+    def refuse(_settings: Settings, _build: str) -> int:
+        raise OSError("blocked")
+
+    app = HostSessions(rig.settings, rig.loop, launch=refuse, build=lambda: "b2")
+    await app.connect()
+    session = await started(app, Ends(), "t2")
+    assert session.key in older.sessions
+    assert app.status() == {"kept": True, "stale": True}
+
+
+@run
+async def test_detach_and_shutdown_reach_every_host(rig):
+    older, _ = await running_in_older_host(rig)
+    app = rig.app()
+    await app.connect()
+    await app.detach()
+    assert not older.finished.is_set(), "a detach keeps both"
+    app = rig.app()
+    await app.connect()
+    assert rig.launches == 2, "both are found again"
+    await app.shutdown()
+    await asyncio.wait_for(older.finished.wait(), WAIT)
+    await asyncio.wait_for(rig.hosts[1].finished.wait(), WAIT)
+
+
+@run
 async def test_a_host_on_another_protocol_is_retired_and_replaced(rig):
-    await asyncio.get_running_loop().run_in_executor(None, rig.launch, rig.settings)
+    await asyncio.get_running_loop().run_in_executor(None, rig.launch, rig.settings, "b1")
     old = rig.hosts[0]
-    published = read_address(rig.settings.host_address_file)
+    path = rig.settings.host_address_file_for("b1")
+    published = read_address(path)
     assert published is not None
-    write_address(rig.settings.host_address_file, replace(published, protocol=PROTOCOL + 1))
+    write_address(path, replace(published, protocol=PROTOCOL + 1))
     app = rig.app()
     await app.connect()
     await asyncio.wait_for(old.finished.wait(), WAIT)
@@ -333,16 +481,20 @@ async def test_a_host_on_another_protocol_is_retired_and_replaced(rig):
 
 @run
 async def test_a_dead_published_host_is_replaced(rig):
-    write_address(rig.settings.host_address_file, HostAddress(1, "stale", 99, PROTOCOL, "b1"))
+    path = rig.settings.host_address_file_for("b1")
+    write_address(path, HostAddress(1, "stale", 99, PROTOCOL, "b1"))
+    write_address(rig.settings.host_address_file, HostAddress(1, "gone", 98, PROTOCOL, "b0"))
     app = rig.app()
     await app.connect()
     assert rig.launches == 1
     assert app.connected
+    assert not rig.settings.host_address_file.exists(), "a dead host's address is taken down"
+    assert app.status()["stale"] is False
 
 
 @run
 async def test_no_host_falls_back_to_sessions_in_the_app(rig):
-    def refuse(_settings: Settings) -> int:
+    def refuse(_settings: Settings, _build: str) -> int:
         raise OSError("blocked")
 
     app = HostSessions(rig.settings, rig.loop, launch=refuse, connect_seconds=1)
@@ -359,7 +511,7 @@ async def test_no_host_falls_back_to_sessions_in_the_app(rig):
 
 @run
 async def test_a_host_that_never_appears_falls_back(rig):
-    app = HostSessions(rig.settings, rig.loop, launch=lambda _s: 1, connect_seconds=0.2)
+    app = HostSessions(rig.settings, rig.loop, launch=lambda _s, _b: 1, connect_seconds=0.2)
     await app.connect()
     assert not app.connected
     assert app.status()["kept"] is False
@@ -401,9 +553,10 @@ def test_launch_host_starts_the_module_detached(tmp_path, monkeypatch):
 
     monkeypatch.setattr(module, "spawn_detached", fake)
     settings = Settings(data_dir=tmp_path, host_orphan_seconds=12)
-    assert launch_host(settings) == 7
+    assert launch_host(settings, "b9") == 7
     argv, _cwd = started[0]
     assert argv[1:3] == ["-m", "agent_terminal.host"]
     found: dict[str, Any] = dict(zip(argv[3::2], argv[4::2], strict=True))
-    assert found["--address-file"] == str(settings.host_address_file)
+    assert found["--address-file"] == str(settings.host_address_file_for("b9"))
+    assert found["--lock-file"] == str(settings.host_lock_file_for("b9"))
     assert found["--orphan-seconds"] == "12.0"

@@ -36,6 +36,39 @@ GIT_IDENTITY = {
 }
 
 
+# Every part the user acts on, in the top-most layer: an open modal dialog, else the page.
+# Each is scrolled into view the way the user would scroll to it, and must then lie inside
+# the window and be what a click at its centre lands on: not clipped, not under a sticky
+# footer, not past an edge no scroll reaches. Returns one line per part that fails.
+UNREACHABLE = """(() => {
+  const dialogs = [...document.querySelectorAll('dialog')].filter((d) => d.open);
+  const layer = dialogs.at(-1) ?? document.body;
+  const faults = [];
+  const name = (el) => el.id ? '#' + el.id
+    : `${el.tagName.toLowerCase()} "${(el.textContent || el.placeholder || '').trim().slice(0, 30)}"`;
+  const outside = (r) => r.top < 0 || r.left < 0 || r.bottom > innerHeight + 0.5
+    || r.right > innerWidth + 0.5;
+  if (layer !== document.body && outside(layer.getBoundingClientRect())) {
+    faults.push(`${name(layer)} runs past the window`);
+  }
+  const parts = layer.querySelectorAll(
+    'button, input, select, textarea, summary, a[href], label.choice, [role="option"]');
+  for (const el of parts) {
+    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    if (layer === document.body && el.closest('dialog')) continue;
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) continue;
+    if (outside(r)) { faults.push(`${name(el)} cannot be scrolled into the window`); continue; }
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!hit || !(el.contains(hit) || hit.contains(el) || hit.closest('label')?.contains(el))) {
+      faults.push(`${name(el)} is covered by ${hit ? name(hit) : 'nothing'}`);
+    }
+  }
+  return faults;
+})()"""
+
+
 def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -78,6 +111,11 @@ def renderers() -> str:
     return done.stdout.strip() or done.stderr.strip() or "(none)"
 
 
+def truthy(expression: str) -> str:
+    """`expression` wrapped to report whether JavaScript finds it true, beside its value."""
+    return f"(() => {{ const value = ({expression}); return {{ truthy: !!value, value }}; }})()"
+
+
 def no_window(what: str, seen: str, logs: list[Path], processes: str = "") -> str:
     """Why no page could be attached to: `what` happened, what the debugging port last
     answered, the WebView2 processes, and the tail of each of the app's `logs`, which are
@@ -117,12 +155,13 @@ class Window:
         return result["result"].get("value")
 
     async def wait(self, expression: str, what: str) -> Any:
-        """Poll a page expression until it is truthy."""
+        """Poll a page expression until it is truthy, as the page judges it: an element
+        comes back by value as `{}`, which Python would take for false forever."""
         deadline = time.monotonic() + WAIT_SECONDS
         while time.monotonic() < deadline:
-            value = await self.js(expression)
-            if value:
-                return value
+            seen = await self.js(truthy(expression))
+            if seen["truthy"]:
+                return seen.get("value")
             await asyncio.sleep(POLL_SECONDS)
         raise AssertionError(f"timed out waiting for {what}: {expression}")
 
@@ -176,6 +215,21 @@ class Window:
                 buttons=buttons,
                 clickCount=0 if kind == "mouseMoved" else 1,
             )
+
+    async def set_viewport(self, width: int, height: int) -> None:
+        """Size the page as a window of that size would, resize event included."""
+        await self._call(
+            "Emulation.setDeviceMetricsOverride",
+            width=width,
+            height=height,
+            deviceScaleFactor=0,
+            mobile=False,
+        )
+        await self.wait(f"innerWidth === {width} && innerHeight === {height}", "the resize")
+
+    async def unreachable(self) -> list[str]:
+        """Each part of the top-most layer the user could not scroll to and click."""
+        return await self.js(UNREACHABLE)
 
     async def screenshot(self, path: Path) -> None:
         shot = await self._call("Page.captureScreenshot", format="png")
@@ -333,7 +387,7 @@ class App:
         return self.base / "app-output.log"
 
     def _no_window(self, what: str, seen: str) -> str:
-        return no_window(what, seen, [self.log_file, self.output_file], renderers())
+        return no_window(what, seen, self._logs(), renderers())
 
     def _page_url(self, watch_process: bool = True) -> str:
         deadline = time.monotonic() + WAIT_SECONDS
@@ -371,8 +425,17 @@ class App:
         self.session = aiohttp.ClientSession()
         ws = await self.session.ws_connect(debugger, max_msg_size=64 * 1024 * 1024)
         self.window = Window(ws)
-        await self.window.wait("window.__agentTerminal?.ready()", "the page to connect")
+        try:
+            await self.window.wait("window.__agentTerminal?.ready()", "the page to connect")
+        except AssertionError as error:
+            # The app's own logs say why its first state never came; without them a CI
+            # run shows only the timeout, and its temp folder is thrown away.
+            seen = f"{debugger}, attached, but the page never had its state"
+            raise AssertionError(no_window(str(error), seen, self._logs())) from error
         return self.window
+
+    def _logs(self) -> list[Path]:
+        return [self.log_file, self.output_file]
 
     async def start(self) -> Window:
         return await self._attach(await asyncio.to_thread(self._launch))

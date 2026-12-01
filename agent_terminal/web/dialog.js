@@ -47,6 +47,12 @@ function worktreeBlocker(folder) {
   return null;
 }
 
+// Only a folder the backend has vouched for takes a worktree: none chosen yet, one still
+// being looked at, or one that doesn't exist is no repository either.
+function takesWorktree(folder) {
+  return Boolean(folder?.exists && folder.is_git && folder.has_commits);
+}
+
 export class NewTabDialog {
   constructor(requests) {
     this.requests = requests;
@@ -286,9 +292,10 @@ export class NewTabDialog {
 
   render() {
     const blocker = worktreeBlocker(this.folder);
-    this.worktree.disabled = blocker !== null;
-    this.worktree.checked = blocker === null && this.wantsWorktree;
-    this.worktreeLabel.classList.toggle("disabled", blocker !== null);
+    const usable = takesWorktree(this.folder);
+    this.worktree.disabled = !usable;
+    this.worktree.checked = usable && this.wantsWorktree;
+    this.worktreeLabel.classList.toggle("disabled", !usable);
     this.prepare.hidden = blocker === null;
     this.prepare.disabled = false;
     this.prepare.textContent = blocker?.action ?? "";
@@ -308,7 +315,7 @@ export class NewTabDialog {
     this.requests.start({
       path: this.folder.path,
       agent: this.agent(),
-      worktree: this.worktree.checked,
+      worktree: takesWorktree(this.folder) && this.worktree.checked,
     });
   }
 }

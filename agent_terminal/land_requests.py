@@ -73,9 +73,14 @@ class LandRequests:
     async def _until_landed(self, tab_id: str) -> None:
         """Wait for the agent to take the request up and then put it down: back at its
         prompt, asleep there, or gone."""
+        await self._while_in(tab_id, frozenset({attention.IDLE}), TAKE_UP_SECONDS)
+        await self._while_in(tab_id, LANDING_STATUSES, float("inf"))
+
+    async def _while_in(self, tab_id: str, statuses: frozenset[str], limit: float) -> None:
+        """Look at the tab every `STATUS_SECONDS` while its status is one of `statuses`,
+        for at most `limit` seconds. A poll, not an `asyncio.Event`: the status is the
+        agent's, read off its terminal, and nothing here is told when it changes."""
         waited = 0.0
-        while self._status(tab_id) == attention.IDLE and waited < TAKE_UP_SECONDS:
+        while self._status(tab_id) in statuses and waited < limit:
             await asyncio.sleep(STATUS_SECONDS)
             waited += STATUS_SECONDS
-        while self._status(tab_id) in LANDING_STATUSES:
-            await asyncio.sleep(STATUS_SECONDS)

@@ -49,6 +49,10 @@ class LiveTab:
     drafting: bool = False
     # When the user or the agent last did something, on the monotonic clock.
     used_at: float = field(default_factory=time.monotonic)
+    # When the usage limit holding the session resets, in epoch seconds (`limits.py`).
+    limited_until: float | None = None
+    # The limit the tab was last sent back to work after, so it is sent once.
+    resumed_for: float | None = None
 
 
 def state_of(live: LiveTab) -> dict[str, Any]:
@@ -159,19 +163,32 @@ class TabRunner:
         """Take on a process the last window left running. What it reported while no
         window was reading is read now, so the tab is as it would have been."""
         holder: list[LiveTab] = []
-        # Anything the process says from here on reaches the loop after this returns,
-        # by which time `holder` is filled.
-        session = self._sessions.adopt(
-            survivor,
-            lambda text: self.receive(holder[0], text),
-            lambda code: self._to_loop(self._exited, holder[0], code),
-        )
+        # The source hands over, inside `adopt` itself, what the process said after its
+        # screen was read, and its exit if it died while away. Those come before there is
+        # a tab to give them to, and after `unread` in time, so they wait for it.
+        early: list[Callable[[LiveTab], None]] = []
+
+        def on_output(text: str) -> None:
+            if holder:
+                self.receive(holder[0], text)
+            else:
+                early.append(lambda live: self.receive(live, text))
+
+        def on_exit(code: int | None) -> None:
+            if holder:
+                self._to_loop(self._exited, holder[0], code)
+            else:
+                early.append(lambda live: self._to_loop(self._exited, live, code))
+
+        session = self._sessions.adopt(survivor, on_output, on_exit)
         live = LiveTab(tab=tab, session=session)
         holder.append(live)
         restore_state(live, survivor.state)
         for payload in live.scanner.feed(survivor.unread):
             self._apply(live, payload)
         self.live[tab.id] = live
+        for event in early:
+            event(live)
         return live
 
     def redraw(self, tab_id: str) -> None:
@@ -189,20 +206,21 @@ class TabRunner:
         for live in self.live.values():
             live.session.remember(state_of(live))
 
-    async def start(self, tab: Tab, size: tuple[int, int]) -> None:
-        """Start the tab's process. A failure is shown in the tab rather than raised."""
+    async def start(self, tab: Tab, size: tuple[int, int], prompt: str | None = None) -> None:
+        """Start the tab's process. A failure is shown in the tab rather than raised.
+        `prompt` is sent to a resumed session as its next message."""
         live = self.live.get(tab.id)
         if live is None:
             return
         live.size = size
-        launch = await self._loop.run_in_executor(None, self._first_launch, live)
+        launch = await self._loop.run_in_executor(None, self._first_launch, live, prompt)
         await self._run(live, launch)
 
-    def _first_launch(self, live: LiveTab) -> agents.Launch:
+    def _first_launch(self, live: LiveTab, prompt: str | None = None) -> agents.Launch:
         """The tab's start, or the step before it. `claude -w` in a folder not yet trusted
         exits instead of asking, so Claude runs plain to ask and `_reopen` follows."""
         tab = live.tab
-        launch = agents.launch_for(tab, self._settings)
+        launch = agents.launch_for(tab, self._settings, prompt)
         if launch.resumes or trust.is_trusted(self._settings, tab.agent, Path(launch.cwd)):
             return launch
         live.awaiting_trust = True

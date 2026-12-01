@@ -200,6 +200,70 @@ button {
   font-size: 11px;
 }
 
+/* ---- Claude's plan limits, under the tally ---- */
+
+#usage {
+  display: grid;
+  flex: none;
+  grid-template-columns: auto 1fr auto;
+  gap: 4px 8px;
+  align-items: center;
+  padding: 0 10px;
+  font-size: 11px;
+}
+
+#usage[hidden] {
+  display: none;
+}
+
+.meter {
+  display: contents;
+}
+
+.meter-name {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.meter-value {
+  min-width: 3ch;
+  text-align: right;
+}
+
+.meter-bar {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--panel-raised);
+}
+
+.meter-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+/* Ahead of an even pace: on course to run out before the window ends. */
+.meter[data-pace="ahead"] .meter-fill {
+  background: var(--attention);
+}
+
+.meter[data-pace="near"] .meter-fill {
+  background: var(--failing);
+}
+
+/* Where an even pace would have it: how far through the window the clock is. */
+.meter-pace {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text);
+}
+
 #productivity {
   width: min(960px, calc(100vw - 32px));
   max-height: 80vh;
@@ -326,6 +390,42 @@ button {
   margin: 10px 0 0;
   color: var(--muted);
   font-size: 11px;
+}
+
+/* ---- The filter box, under the meters ---- */
+
+#sidebar-filter {
+  flex: none;
+  width: 100%;
+  padding: 5px 8px;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  background: var(--panel-raised);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  outline: none;
+  user-select: text;
+}
+
+#sidebar-filter::placeholder {
+  color: var(--muted);
+}
+
+#sidebar-filter:focus {
+  border-color: var(--accent);
+}
+
+#groups mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: 2px;
+}
+
+#no-matches {
+  margin: 4px 2px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 #groups {
@@ -956,9 +1056,14 @@ button.tab-chip:not(:disabled):hover {
 /* ---- New session dialog ---- */
 
 /* Pinned from the top rather than centered: when a dialog does grow (a third note line),
-   it grows downward instead of shifting everything above it. */
+   it grows downward instead of shifting everything above it. The height cap is what is
+   left below that margin: the browser's own cap ignores it, so a tall dialog (the
+   scaffold's log open) ran off the bottom of the window with Start out of reach. */
 dialog {
   width: min(480px, calc(100vw - 32px));
+  max-height: calc(88vh - 16px);
+  overflow-y: auto;
+  scroll-padding-bottom: 64px; /* the sticky .actions below, so it never hides a field */
   margin: 12vh auto auto;
   padding: 18px;
   border: 1px solid var(--line);
@@ -1409,6 +1514,16 @@ legend {
   gap: 8px;
   justify-content: flex-end;
   margin-top: 16px;
+}
+
+/* Held at the foot of a dialog that scrolls, so Start never scrolls out of reach. The
+   negative margins reach the dialog's 18px padding, so content scrolls under, not past. */
+dialog .actions {
+  position: sticky;
+  bottom: -18px;
+  margin: 4px -18px -18px;
+  padding: 12px 18px 18px;
+  background: var(--panel);
 }
 
 .actions button {

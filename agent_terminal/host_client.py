@@ -392,13 +392,15 @@ class HostSessions:
                 continue
             screen = str(reply.get("screen", ""))
             unread_from = max(int(reply.get("remembered", 0)) - int(reply.get("start", 0)), 0)
+            # A host older than `modes` sends none, and its replays stay as they were.
+            modes = str(reply.get("modes", ""))
             found[tab_id] = Survivor(
                 tab_id=tab_id,
                 key=str(summary["key"]),
                 alive=bool(summary["alive"]),
                 exit_code=summary.get("exit_code"),
                 state=dict(reply.get("state") or {}),
-                screen=screen,
+                screen=modes + screen,
                 unread=screen[unread_from:],
                 end=int(reply.get("end", 0)),
             )

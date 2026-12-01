@@ -1,4 +1,5 @@
 import asyncio
+import json
 import subprocess
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -8,7 +9,15 @@ from typing import Any
 import pytest
 
 from agent_terminal.gitinfo import main_checkout
-from agent_terminal.pr_board import BoardLinks, OpenPrompt, PrBoard, TabFacts, read_tab_facts
+from agent_terminal.pr_board import (
+    BoardLinks,
+    OpenPrompt,
+    PrBoard,
+    TabFacts,
+    branch_pairs,
+    find_open_prompts,
+    read_tab_facts,
+)
 from agent_terminal.pr_requests import PrRequests
 from agent_terminal.prompts import Prompt, claude_transcript_dir
 from agent_terminal.prs import Gh, GhError, GhMissing, PullRequest
@@ -455,6 +464,29 @@ async def test_the_board_answers_for_a_prs_prompt(rig):
 
 
 @run
+async def test_find_open_prompts_finds_the_session_in_each_prs_worktree(rig):
+    tree = rig.worktree("a")
+    transcripts = claude_transcript_dir(rig.settings.claude_home, tree)
+    transcripts.mkdir(parents=True)
+    (transcripts / "session-1.jsonl").write_text("{}\n")
+    found = find_open_prompts(
+        rig.settings, rig.key(), [make_pr(7), make_pr(8, head="no-tree-has-this")]
+    )
+    assert found == {(rig.key(), 7): OpenPrompt(tree, Prompt("claude", "session-1"))}
+
+
+def test_branch_pairs_names_each_tabs_tree_and_session_branch(tmp_path):
+    one = TabFacts(tmp_path / "r", "feature", session_repository=tmp_path / "s", session_branch="x")
+    assert branch_pairs([one, TabFacts()]) == [
+        (tmp_path / "r", "feature"),
+        (tmp_path / "s", "x"),
+        (None, None),
+        (None, None),
+    ]
+    assert branch_pairs([]) == []
+
+
+@run
 async def test_a_pr_with_no_prompt_cannot_be_resumed(rig):
     rig.gh.open[rig.key()] = [make_pr(7)]
     await rig.board.refresh()
@@ -544,6 +576,70 @@ async def test_start_watches_until_stopped(rig):
             break
     assert rig.board.plain_prs()
     rig.board.stop()
+
+
+def session_was_on(rig: Rig, tab: Tab, *moments: tuple[Path, str]) -> None:
+    """Give the tab a Claude session whose transcript was in these folders, on these
+    branches, in order."""
+    tab.session_id = "session-1"
+    transcripts = claude_transcript_dir(rig.settings.claude_home, Path(str(tab.cwd)))
+    transcripts.mkdir(parents=True, exist_ok=True)
+    lines = [
+        json.dumps({"type": "assistant", "cwd": str(cwd), "gitBranch": branch})
+        for cwd, branch in moments
+    ]
+    (transcripts / "session-1.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+@run
+async def test_a_reaped_tab_shows_the_pr_its_session_landed_from_elsewhere(rig):
+    # The harness reaped the tab's worktree; its session landed from a subagent's.
+    worktrees = rig.repository / ".claude" / "worktrees"
+    tab = rig.tab(worktrees / "gone")
+    session_was_on(
+        rig, tab, (worktrees / "gone", "worktree-gone"), (worktrees / "agent-1", "land/x")
+    )
+    rig.gh.branches["land/x"] = make_pr(9, head="land/x", state="MERGED")
+    await rig.board.scan()
+    fields = rig.board.tab_fields(tab)
+    assert fields["pr"]["number"] == 9
+    assert fields["pr"]["repo"] == str(rig.key())
+    # Landing new work builds on the tree's own branch, which heads nothing.
+    assert rig.board.pr_of_tab(tab.id) is None
+
+
+@run
+async def test_the_trees_own_pr_wins_over_the_sessions(rig):
+    tree = rig.worktree("a")
+    tab = rig.tab(tree)
+    session_was_on(rig, tab, (rig.repository / ".claude" / "worktrees" / "agent-1", "land/x"))
+    rig.gh.open[rig.key()] = [make_pr(7), make_pr(9, head="land/x")]
+    await rig.board.refresh()
+    await rig.board.scan()
+    assert rig.board.tab_fields(tab)["pr"]["number"] == 7
+
+
+@run
+async def test_a_sessions_pr_is_held_by_its_tab_and_shows_its_gates(rig):
+    tab = rig.tab(rig.worktree("a"))
+    session_was_on(rig, tab, (rig.repository / ".claude" / "worktrees" / "agent-1", "land/x"))
+    rig.gh.open[rig.key()] = [replace(make_pr(9, head="land/x"), ci="passing")]
+    await rig.board.refresh()
+    await rig.board.scan()
+    await rig.board.check_delivery()
+    fields = rig.board.tab_fields(tab)
+    assert fields["pr"]["number"] == 9
+    assert ("ci", "passing") in [(g["name"], g["state"]) for g in fields["gates"]]
+    assert rig.board.plain_prs() == []
+
+
+@run
+async def test_a_session_only_on_the_trunk_shows_nothing(rig):
+    tab = rig.tab(rig.worktree("a"))
+    session_was_on(rig, tab, (rig.repository, "main"))
+    await rig.board.scan()
+    assert rig.board.tab_fields(tab)["pr"] is None
+    assert rig.gh.branch_calls == ["worktree-a"]
 
 
 def test_pull_request_stays_comparable():

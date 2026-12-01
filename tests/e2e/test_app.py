@@ -12,7 +12,7 @@ import json
 import os
 import subprocess
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -462,6 +462,22 @@ def test_a_tab_says_how_long_ago_it_was_updated(tmp_path):
     scenario(tmp_path, body)
 
 
+def test_a_usage_limit_says_when_it_resets_in_the_users_own_clock(tmp_path):
+    async def body(_app: App, window: Window) -> None:
+        soon, later, past = await window.js(
+            "import('./sidebar.js').then(m => {"
+            " const now = new Date(2026, 0, 5, 12).getTime() / 1000;"
+            " return [now + 3600, now + 3 * 86400, now - 60].map(t => m.resetText(t, now)); })"
+        )
+        assert soon.startswith("limit \N{MIDDLE DOT} resets ")
+        assert later.startswith("limit \N{MIDDLE DOT} resets ")
+        # Another day's reset names the day; today's is the time alone.
+        assert len(later.split()) == len(soon.split()) + 1
+        assert past.startswith("limit reset ")
+
+    scenario(tmp_path, body)
+
+
 def test_closing_a_group_asks_then_closes_every_session_in_it(tmp_path):
     async def body(_app: App, window: Window) -> None:
         kept = await open_tab(window, "beta")
@@ -478,6 +494,80 @@ def test_closing_a_group_asks_then_closes_every_session_in_it(tmp_path):
         assert [tab["id"] for tab in await window.tabs()] == [kept]
         groups = "[...document.querySelectorAll('.group')].map(g => g.dataset.project)"
         assert await window.js(groups) == ["beta"]
+
+    scenario(tmp_path, body)
+
+
+async def type_filter(window: Window, text: str) -> None:
+    """Type into the sidebar's filter box: each keystroke is an `input` event, no Enter."""
+    await window.js(
+        "(() => { const box = document.getElementById('sidebar-filter');"
+        f"box.value = {json.dumps(text)};"
+        "box.dispatchEvent(new Event('input', {bubbles: true})); })()"
+    )
+
+
+GROUP_NAMES = "[...document.querySelectorAll('.group')].map(g => g.dataset.project)"
+
+
+def test_the_filter_box_narrows_the_sidebar_as_the_user_types(tmp_path):
+    async def body(_app: App, window: Window) -> None:
+        await open_tab(window, "alpha")
+        await open_tab(window, "beta")
+        assert await window.js(GROUP_NAMES) == ["alpha", "beta"]
+        await window.click('[data-project="alpha"] .group-head')
+        await window.wait("!!document.querySelector('.group.folded')", "alpha to fold")
+
+        await type_filter(window, " ALP")
+        assert await window.js(GROUP_NAMES) == ["alpha"]
+        marks = "[...document.querySelectorAll('#groups mark')].map(m => m.textContent)"
+        assert await window.js(marks) == ["alp"]
+        assert await window.js("document.querySelector('.group-name').textContent") == "alpha"
+        # A folded group opens while the filter shows it.
+        assert await window.js("document.querySelectorAll('.group .tab').length") == 1
+
+        await type_filter(window, "nothing-like-this")
+        assert await window.js(GROUP_NAMES) == []
+        assert "nothing-like-this" in await window.js(
+            "document.getElementById('no-matches').textContent"
+        )
+
+        await window.js(
+            "document.getElementById('sidebar-filter').dispatchEvent("
+            "new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))"
+        )
+        assert await window.js("document.getElementById('sidebar-filter').value") == ""
+        assert await window.js(GROUP_NAMES) == ["alpha", "beta"]
+
+    scenario(tmp_path, body)
+
+
+def test_the_filter_keeps_a_named_group_whole_and_others_to_their_matches(tmp_path):
+    async def body(_app: App, window: Window) -> None:
+        result = await window.js(
+            "import('./sidebar.js').then(m => {"
+            " const tab = (id, title) => ({id, title, agent: 'claude'});"
+            " const entries = ["
+            "  {path: 'a', name: 'agent-terminal', tabs: [tab(1, 'Fix bug')], prs: []},"
+            "  {path: 'b', name: 'devkit', tabs: [tab(2, 'Agent rules'), tab(3, 'Docs')],"
+            "   prs: [{title: 'Teach the agent'}, {title: 'Other'}]},"
+            "  {path: 'c', name: 'notes', tabs: [tab(4, 'Shopping')], prs: []},"
+            "  {path: 'd', name: 'untitled', tabs: [{id: 5, title: '', agent: 'codex'}], prs: []},"
+            " ];"
+            " const shape = (q) => m.filterGroups(entries, q).map(e =>"
+            "  [e.name, e.tabs.map(t => t.id), e.prs.map(p => p.title)]);"
+            " return {agent: shape('Agent'), blank: shape('   ').length, codex: shape('codex'),"
+            "  ranges: m.matchRanges('aXaxA', 'a'), none: m.matchRanges('abc', '')}; })"
+        )
+        assert result["agent"] == [
+            ["agent-terminal", [1], []],
+            ["devkit", [2], ["Teach the agent"]],
+        ]
+        assert result["blank"] == 4
+        # A tab with no title is matched by the agent name it shows instead.
+        assert result["codex"] == [["untitled", [5], []]]
+        assert result["ranges"] == [[0, 1], [2, 3], [4, 5]]
+        assert result["none"] == []
 
     scenario(tmp_path, body)
 
@@ -682,10 +772,20 @@ def test_a_session_can_be_scoped_to_any_folder(tmp_path):
     async def body(app: App, window: Window) -> None:
         elsewhere = tmp_path / "projects" / "beta" / "deep" / "inside"
         elsewhere.mkdir(parents=True)
-        await window.choose_path(tmp_path / "nowhere")
+        worktree_off = (
+            "(({disabled, checked}) => disabled && !checked)(document.getElementById('worktree'))"
+        )
+        # No folder chosen yet is no repository: the worktree box waits for one.
+        await window.click("#new-group")
+        assert await window.js(worktree_off) is True
+
+        await window.type_path(str(tmp_path / "nowhere"))
         await window.wait("!document.getElementById('folder-notes').hidden", "a warning")
         assert "doesn't exist" in await window.notes()
         assert await window.js("document.getElementById('new-tab-start').disabled") is True
+        assert await window.js(worktree_off) is True
+        # A missing folder is told apart from one that only needs git set up.
+        assert await window.js("document.getElementById('prepare-worktree').hidden") is True
 
         await window.type_path(str(elsewhere))
         await window.start_session()
@@ -700,6 +800,84 @@ def test_a_session_can_be_scoped_to_any_folder(tmp_path):
         assert await window.js("document.getElementById('new-tab-title').textContent") == (
             "New session in inside"
         )
+
+    scenario(tmp_path, body)
+
+
+# ---- Layout: nothing runs off the window, and nothing jumps ----
+#
+# Each dialog is driven to its tallest state (every section open, long lists and logs),
+# at window sizes down to a small laptop's half-screen, and `Window.unreachable` checks
+# that every control can still be scrolled to and clicked. A dialog's top and width must
+# also hold while it grows: it extends downward and scrolls, never jumps or resizes sideways.
+
+SIZES = [(1280, 800), (900, 560), (720, 420)]
+NEW_TAB_BOX = (
+    "(({top, width}) => ({top, width}))(document.getElementById('new-tab').getBoundingClientRect())"
+)
+LONG_LOG = (
+    "(() => { const o = document.getElementById('scaffold-output');"
+    " o.hidden = false; o.textContent = 'create mode 100644 scripts/x.py\\n'.repeat(200); })()"
+)
+
+
+async def grow_the_new_tab_dialog(window: Window) -> None:
+    """Open every section of the new-session dialog, the scaffold's long log last: the
+    state that ran the dialog off the bottom of the screen."""
+    for toggle in ("#remote-toggle", "#retired-toggle", "#scaffold-toggle"):
+        await window.click(toggle)
+    await window.js(LONG_LOG)
+
+
+@pytest.mark.parametrize(("width", "height"), SIZES)
+def test_every_dialog_at_its_tallest_fits_the_window(tmp_path, width, height):
+    async def body(app: App, window: Window) -> None:
+        for n in range(30):
+            (app.projects / f"project-{n:02}").mkdir()
+        await window.set_viewport(width, height)
+        assert await window.unreachable() == []
+
+        await window.click("#new-group")
+        await window.wait("document.querySelectorAll('.project').length >= 30", "the list")
+        opened = await window.js(NEW_TAB_BOX)
+        assert await window.unreachable() == []
+        for toggle in ("#remote-toggle", "#retired-toggle", "#scaffold-toggle"):
+            await window.click(toggle)
+            assert await window.unreachable() == [], f"after {toggle}"
+            assert await window.js(NEW_TAB_BOX) == opened, f"{toggle} moved the dialog"
+        await window.js(LONG_LOG)
+        assert await window.unreachable() == [], "with the scaffold's log open"
+        assert await window.js(NEW_TAB_BOX) == opened, "the log moved the dialog"
+        await window.js("document.getElementById('new-tab').close()")
+
+        await window.js(
+            "(() => { const t = document.getElementById('confirm-text');"
+            " t.replaceChildren(...Array.from({length: 60}, (_, i) => {"
+            "  const p = document.createElement('p'); p.textContent = `line ${i}`; return p; }));"
+            " document.getElementById('confirm').showModal(); })()"
+        )
+        assert await window.unreachable() == [], "the confirmation"
+        await window.click("#confirm-cancel")
+
+        await window.js("document.getElementById('productivity').showModal()")
+        await window.js("document.querySelector('#productivity details').open = true")
+        assert await window.unreachable() == [], "the productivity graph"
+        await window.click("#productivity-close")
+
+    scenario(tmp_path, body)
+
+
+def test_an_open_dialog_follows_the_window_as_it_shrinks(tmp_path):
+    async def body(_app: App, window: Window) -> None:
+        await window.set_viewport(*SIZES[0])
+        await window.click("#new-group")
+        await grow_the_new_tab_dialog(window)
+        for size in SIZES[1:]:
+            await window.set_viewport(*size)
+            assert await window.unreachable() == [], f"at {size}"
+        # And back: growing the window must not leave it clipped to the small size.
+        await window.set_viewport(*SIZES[0])
+        assert await window.unreachable() == [], "grown again"
 
     scenario(tmp_path, body)
 
@@ -1234,6 +1412,49 @@ def test_the_tally_counts_today_and_opens_the_graph(tmp_path):
         assert await window.js("document.querySelectorAll('.chart-bar').length") == 2
         await window.click("#productivity-close")
         await window.wait("!document.getElementById('productivity').open", "the graph to close")
+
+    scenario(tmp_path, body)
+
+
+def test_the_usage_meters_mark_the_pace_under_the_tally(tmp_path):
+    async def body(app: App, window: Window) -> None:
+        now = datetime.now(UTC)
+        home = app.base / "claude-home"
+        home.mkdir(exist_ok=True)
+        expires = (now + timedelta(hours=8)).timestamp() * 1000
+        login = {"claudeAiOauth": {"accessToken": "t", "expiresAt": expires}}
+        (home / ".credentials.json").write_text(json.dumps(login), encoding="utf-8")
+        # A day into the week, with more than a day's share of it used.
+        limits = [
+            {"kind": "session", "group": "session", "percent": 4, "resets_at": None},
+            {
+                "kind": "weekly_all",
+                "group": "weekly",
+                "percent": 40,
+                "resets_at": (now + timedelta(days=6)).isoformat(),
+            },
+            {
+                "kind": "weekly_scoped",
+                "group": "weekly",
+                "percent": 0,
+                "resets_at": (now + timedelta(days=6)).isoformat(),
+                "scope": {"model": {"id": None, "display_name": "Fable"}},
+            },
+        ]
+        app.usage_reply.write_text(json.dumps({"limits": limits}), encoding="utf-8")
+        names = "[...document.querySelectorAll('#usage .meter-name')].map((n) => n.textContent)"
+        await window.wait(f"{names}.length === 3", "the usage meters")
+        assert await window.js(names) == ["5-hour", "Weekly", "Fable weekly"]
+        paces = "[...document.querySelectorAll('#usage .meter')].map((n) => n.dataset.pace)"
+        assert await window.js(paces) == ["even", "ahead", "behind"]
+        # A 5-hour window with no reset yet has no mark; the weekly ones are a seventh in.
+        marks = "[...document.querySelectorAll('#usage .meter-pace')].map((n) => n.style.left)"
+        lefts = await window.js(marks)
+        assert len(lefts) == 2
+        assert all(abs(float(left.rstrip("%")) - 100 / 7) < 1 for left in lefts), lefts
+        tally = "document.getElementById('tally').getBoundingClientRect().bottom"
+        meters = "document.getElementById('usage').getBoundingClientRect().top"
+        assert await window.js(f"{meters} >= {tally}")
 
     scenario(tmp_path, body)
 

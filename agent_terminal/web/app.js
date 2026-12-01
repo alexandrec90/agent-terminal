@@ -5,6 +5,7 @@ import { confirmAction } from "./confirm.js";
 import { connect } from "./connection.js";
 import { NewTabDialog } from "./dialog.js";
 import { Productivity } from "./productivity.js";
+import { UsageMeters } from "./usage.js";
 import { ReviewPanel } from "./review.js";
 import { refreshTimes, renderSidebar } from "./sidebar.js";
 import { SidebarWidth } from "./sidebar-width.js";
@@ -12,6 +13,7 @@ import { Terminals } from "./terminals.js";
 
 const groups = document.getElementById("groups");
 const empty = document.getElementById("empty");
+const filterBox = document.getElementById("sidebar-filter");
 
 let tabs = [];
 let prs = [];
@@ -108,12 +110,14 @@ const appBar = new AppBar(document.getElementById("app-bar"), {
 });
 
 const productivity = new Productivity();
+const usage = new UsageMeters(document.getElementById("usage"));
 
 const send = connect(onMessage, () => {
   reportErrorsTo(send);
   send({ type: "hello", ...terminals.dimensions() });
   send({ type: "app_status" });
   send({ type: "productivity" });
+  send({ type: "usage" });
 });
 const terminals = new Terminals(document.getElementById("terminals"), {
   send,
@@ -146,6 +150,7 @@ function render() {
     hidden,
     kept,
     today: (name) => productivity.today(name),
+    filter: filterBox.value,
   };
   renderSidebar(groups, tabs, prs, view, actions, groupOrder);
   review.setLinkedTab(linkedTab());
@@ -224,6 +229,9 @@ function onMessage(message) {
       // Each group's heading says its own counts for today.
       render();
       break;
+    case "usage":
+      usage.set(message);
+      break;
     default:
       console.warn("unknown message", message);
   }
@@ -242,6 +250,16 @@ window.__agentTerminal = {
 };
 
 setInterval(() => refreshTimes(groups), TIME_REFRESH_MS);
+
+// Narrows the sidebar on every keystroke; Esc empties the box and goes back to the terminal.
+filterBox.addEventListener("input", () => render());
+filterBox.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  event.preventDefault();
+  filterBox.value = "";
+  render();
+  terminals.focusActive();
+});
 
 document.getElementById("new-group").addEventListener("click", () => dialog.open());
 document.getElementById("empty-new").addEventListener("click", () => dialog.open());

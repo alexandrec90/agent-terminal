@@ -12,6 +12,7 @@ from agent_terminal.host import (
     Hosted,
     Lifetimes,
     SessionHost,
+    TerminalModes,
     main,
     parse_args,
     run_host,
@@ -50,6 +51,82 @@ class TestBacklog:
         backlog.add("hello world")
         assert backlog.since(6) == "world"
         assert backlog.since(11) == ""
+
+    def test_nothing_dropped_needs_no_modes(self):
+        backlog = Backlog(limit=100)
+        backlog.add("\x1b[?1049hscreen")
+        assert backlog.modes() == "", "the held output sets them itself"
+
+    def test_modes_set_in_dropped_chunks_are_restored(self):
+        backlog = Backlog(limit=10)
+        backlog.add("\x1b[?1049h")
+        backlog.add("\x1b[?1;1006h")
+        backlog.add("0123456789")
+        assert backlog.since(0) == "0123456789"
+        assert backlog.modes() == "\x1b[?1049h\x1b[?1h\x1b[?1006h"
+
+    def test_modes_dropped_from_one_long_chunk_are_restored(self):
+        backlog = Backlog(limit=4)
+        backlog.add("\x1b[?2004h" + "abcdefgh")
+        assert backlog.since(0) == "efgh"
+        assert backlog.modes() == "\x1b[?2004h"
+
+    def test_a_mode_set_then_cleared_before_the_held_output_is_not_restored(self):
+        backlog = Backlog(limit=8)
+        for chunk in ("\x1b[?1049h", "\x1b[?1049l", "abcd"):
+            backlog.add(chunk)
+        assert backlog.modes() == ""
+
+    def test_a_mode_change_inside_the_held_output_is_left_to_it(self):
+        """The modes stand for the output's front: what it changes later it replays."""
+        backlog = Backlog(limit=10)
+        for chunk in ("\x1b[?1049h", "ab\x1b[?1049l"):
+            backlog.add(chunk)
+        assert backlog.modes() == "\x1b[?1049h"
+
+
+class TestTerminalModes:
+    def test_a_new_terminal_needs_nothing(self):
+        assert TerminalModes().restore() == ""
+
+    def test_a_hidden_cursor_is_restored_as_hidden(self):
+        modes = TerminalModes()
+        modes.feed("\x1b[?25l")
+        assert modes.restore() == "\x1b[?25l"
+
+    def test_the_alternate_screen_comes_first(self):
+        modes = TerminalModes()
+        modes.feed("\x1b[?2004h\x1b[?1000h\x1b[?1049h")
+        assert modes.restore() == "\x1b[?1049h\x1b[?1000h\x1b[?2004h"
+
+    def test_a_reset_puts_every_mode_back(self):
+        modes = TerminalModes()
+        modes.feed("\x1b[?1049h\x1b[?25l\x1bc")
+        assert modes.restore() == ""
+
+    def test_modes_not_tracked_are_ignored(self):
+        modes = TerminalModes()
+        modes.feed("\x1b[?2026h\x1b[?7l\x1b[?;h\x1b[1049h")
+        assert modes.restore() == ""
+
+    def test_a_change_split_across_chunks_is_read_whole(self):
+        modes = TerminalModes()
+        modes.feed("text\x1b[?10")
+        assert modes.restore() == ""
+        modes.feed("49hmore")
+        assert modes.restore() == "\x1b[?1049h"
+
+    def test_a_lone_escape_at_a_chunk_end_waits_for_the_next(self):
+        modes = TerminalModes()
+        modes.feed("text\x1b")
+        modes.feed("[?1000h")
+        assert modes.restore() == "\x1b[?1000h"
+
+    def test_a_finished_sequence_at_a_chunk_end_is_not_held_back(self):
+        modes = TerminalModes()
+        modes.feed("\x1b]7501;state=idle\x1b\\")
+        modes.feed("\x1b[?1049h")
+        assert modes.restore() == "\x1b[?1049h"
 
 
 class Client:
@@ -213,6 +290,7 @@ def test_a_later_app_finds_the_process_and_what_was_remembered():
         await second.send({"type": "replay", "req": 2, "key": "k1"})
         replay = await second.next("reply")
         assert replay["screen"] == "before after"
+        assert replay["modes"] == ""
         assert (replay["start"], replay["end"], replay["remembered"]) == (0, 12, 6)
         assert replay["state"] == {"s": 1}
 

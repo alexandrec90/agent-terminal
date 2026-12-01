@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import ctypes
+import hashlib
 import json
 import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from collections.abc import Callable
@@ -34,6 +36,21 @@ GIT_IDENTITY = {
     "GIT_COMMITTER_NAME": "Test",
     "GIT_COMMITTER_EMAIL": "test@example.com",
 }
+# Where each run's fake Claude home sits: straight under the system temp directory.
+CLAUDE_HOMES = "at-ch"
+
+
+def claude_home(base: Path) -> Path:
+    """The fake Claude home of the app run at `base`, outside `base` and short.
+
+    A transcript lives at `<home>/projects/<the worktree's path, encoded>/<id>.jsonl`, and
+    the worktree is under `base`, so a home inside `base` spells `base` twice: 265 to 290
+    characters on a PC without long paths enabled, past `MAX_PATH`, and two tests failed
+    to write their transcript on the workstation. Named by `base`, so a test can write
+    into it before the app starts and a second app at `base` reads the same one.
+    """
+    digest = hashlib.sha256(str(base).encode("utf-8")).hexdigest()[:12]
+    return Path(tempfile.gettempdir()) / CLAUDE_HOMES / digest
 
 
 # Every part the user acts on, in the top-most layer: an open modal dialog, else the page.
@@ -329,6 +346,7 @@ class App:
 
     def __init__(self, base: Path, *, real_agents: bool = False) -> None:
         self.base = base
+        self.claude_home = claude_home(base)
         self.projects = base / "projects"
         self.agent_log = base / "fake-agent.jsonl"
         self.claude_config = base / "claude.json"
@@ -355,7 +373,7 @@ class App:
         if not self.real_agents:
             env["AGENT_TERMINAL_CLAUDE_COMMAND"] = str(FAKE_AGENT)
             env["AGENT_TERMINAL_CODEX_COMMAND"] = str(FAKE_AGENT)
-            env["AGENT_TERMINAL_CLAUDE_HOME"] = str(self.base / "claude-home")
+            env["AGENT_TERMINAL_CLAUDE_HOME"] = str(self.claude_home)
             env["AGENT_TERMINAL_CODEX_HOME"] = str(self.base / "codex-home")
             env["AGENT_TERMINAL_CLAUDE_CONFIG_FILE"] = str(self.claude_config)
             env["AGENT_TERMINAL_GH_COMMAND"] = str(FAKE_GH)

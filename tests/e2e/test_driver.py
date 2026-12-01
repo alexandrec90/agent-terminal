@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
 from typing import Any
 
 import pytest
-from driver import LOG_TAIL_LINES, Window, no_window, tail, truthy
+from driver import LOG_TAIL_LINES, App, Window, claude_home, no_window, tail, truthy
 
 
 class Page:
@@ -76,3 +77,18 @@ def test_an_empty_log_says_so(tmp_path):
     log = tmp_path / "agent-terminal.log"
     log.write_text("", encoding="utf-8")
     assert tail(log) == "(empty)"
+
+
+def test_the_claude_home_is_outside_the_base_short_and_the_same_for_one_base(tmp_path):
+    """A home inside the base spelled the base twice in a transcript's path: 265 to 290
+    characters, past `MAX_PATH` on a PC without long paths enabled."""
+    home = claude_home(tmp_path)
+    assert tmp_path not in home.parents
+    assert home == claude_home(tmp_path) != claude_home(tmp_path / "other")
+    assert len(str(home)) <= len(tempfile.gettempdir()) + 20
+
+
+def test_an_app_hands_its_claude_home_to_the_app_it_starts(tmp_path):
+    app = App(tmp_path)
+    assert app.claude_home == claude_home(tmp_path)
+    assert app.env()["AGENT_TERMINAL_CLAUDE_HOME"] == str(app.claude_home)

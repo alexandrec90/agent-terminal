@@ -1,7 +1,7 @@
 """How many prompts and PRs each day saw, for the tally above the groups and its graph.
 
 Prompts are read from `history.jsonl`, where Claude Code records everything submitted at
-its prompt, in this app or out of it. PRs are GitHub's, from a search for the user's own,
+its prompt, in this app or out of it. PRs are GitHub's, from the list of the user's own,
 kept in the data directory so only the latest are asked for. Days are local days.
 
 What a machine did is not counted: a prompt the fix pass dispatched, or a PR that did not
@@ -34,18 +34,21 @@ log = logging.getLogger(__name__)
 
 # The history file is small and only read when it has changed, so a prompt shows at once.
 PROMPT_SCAN_SECONDS = 5.0
-PAGE_SIZE = 100
-# GitHub's search lags a new PR by a little, so a day already fetched is asked for again.
-OVERLAP = timedelta(days=1)
+PAGE_SIZE = 25
+# The list is read newest first until it reaches what is known, and a little past it.
+MARGIN = timedelta(minutes=5)
 # Claude's own commands: nothing was asked of the agent.
 COMMANDS = frozenset(
     "/rc /remote-control /resume /exit /quit /clear /login /logout /mcp /model /usage /cost "
     "/config /status /help /doctor /compact /context /permissions /rename /fast /effort "
     "/hooks /plugin /agents /memory /ide /theme /vim /export /copy /rewind /tasks".split()
 )
-SEARCH = (
-    f"query($q:String!){{search(query:$q,type:ISSUE,first:{PAGE_SIZE}){{nodes"
-    "{... on PullRequest{url createdAt headRefName}}}}"
+# Not GitHub's search: its index has lagged a new PR by over an hour, and stops at a
+# thousand results. This list is GitHub's own record of the user's PRs.
+PULL_REQUESTS = (
+    "query($cursor:String){viewer{pullRequests("
+    f"first:{PAGE_SIZE},after:$cursor,orderBy:{{field:CREATED_AT,direction:DESC}})"
+    "{pageInfo{hasNextPage endCursor} nodes{url createdAt headRefName}}}}"
 )
 
 
@@ -118,14 +121,19 @@ class CreatedPr:
     own: bool = False
 
 
-def parse_search(text: str) -> list[CreatedPr]:
-    """A search reply. Raises `GhError` on anything else."""
+def parse_page(text: str) -> tuple[list[CreatedPr], str | None]:
+    """A page of the list, and the cursor of the next if there is one. Raises `GhError` on
+    anything else."""
     try:
-        nodes = json.loads(text)["data"]["search"]["nodes"]
+        connection = json.loads(text)["data"]["viewer"]["pullRequests"]
+        nodes, info = connection["nodes"], connection["pageInfo"]
         found = [CreatedPr(n["url"], n["createdAt"], n["headRefName"]) for n in nodes]
         for pr in found:
             datetime.fromisoformat(pr.created_at)
-        return found
+        following = info["endCursor"] if info["hasNextPage"] else None
+        if following is not None and not isinstance(following, str):
+            raise TypeError(f"cursor {following!r}")
+        return found, following
     except (ValueError, KeyError, TypeError) as exc:
         raise GhError(f"unexpected reply from gh: {exc}") from exc
 
@@ -167,25 +175,27 @@ def mark_own(prs: Mapping[str, CreatedPr], evidence: Evidence) -> dict[str, Crea
 def fetch_prs(gh: Gh, where: Path, known: Mapping[str, CreatedPr]) -> dict[str, CreatedPr]:
     """`known` and every PR of the user's since. Blocking.
 
-    Each page starts where the last ended, by time rather than by cursor: a search never
-    gives more than its first thousand results."""
+    Pages are read newest first, until one reaches back past the newest known PR by
+    `MARGIN`, or the list ends. With nothing known, that is all of it."""
     found = dict(known)
-    since = ""
+    stop = None
     if known:
         newest = max(datetime.fromisoformat(pr.created_at) for pr in known.values())
-        since = (newest - OVERLAP).strftime("%Y-%m-%dT%H:%M:%SZ")
+        stop = newest - MARGIN
+    cursor: str | None = None
     while True:
-        terms = ["is:pr author:@me sort:created-asc", f"created:>={since}" if since else ""]
-        query = " ".join(term for term in terms if term)
-        reply = gh.run(where, "api", "graphql", "-f", f"query={SEARCH}", "-f", f"q={query}")
-        page = parse_search(reply)
+        args = ["api", "graphql", "-f", f"query={PULL_REQUESTS}"]
+        if cursor is not None:
+            args += ["-f", f"cursor={cursor}"]
+        page, cursor = parse_page(gh.run(where, *args))
         # One already known keeps its mark.
         for pr in page:
             found.setdefault(pr.url, pr)
-        # A full page ending on the second it began on would be asked for again forever.
-        if len(page) < PAGE_SIZE or page[-1].created_at == since:
+        reached = stop is not None and any(
+            datetime.fromisoformat(pr.created_at) < stop for pr in page
+        )
+        if cursor is None or reached or not page:
             return found
-        since = page[-1].created_at
 
 
 def load_prs(path: Path) -> dict[str, CreatedPr]:

@@ -105,16 +105,22 @@ def repo(argv: list[str]) -> int:
 
 
 def api(args: list[str]) -> int:
-    """The search for the user's own PRs: those whose record says when they were opened."""
+    """The list of the user's own PRs, newest first and on one page: those whose record
+    says when they were opened."""
     if args[:1] != ["graphql"]:
         print(f"fake gh does not know api {args}", file=sys.stderr)
         return 2
-    nodes = [
-        {name: r[name] for name in ("url", "createdAt", "headRefName")}
-        for r in load()
-        if "createdAt" in r
-    ]
-    print(json.dumps({"data": {"search": {"nodes": nodes}}}))
+    nodes = sorted(
+        (
+            {name: r[name] for name in ("url", "createdAt", "headRefName")}
+            for r in load()
+            if "createdAt" in r
+        ),
+        key=lambda node: node["createdAt"],
+        reverse=True,
+    )
+    page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}
+    print(json.dumps({"data": {"viewer": {"pullRequests": page}}}))
     return 0
 
 

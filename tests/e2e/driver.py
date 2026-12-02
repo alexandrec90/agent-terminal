@@ -8,6 +8,7 @@ import ctypes
 import hashlib
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -23,6 +24,7 @@ import aiohttp
 from agent_terminal.host_protocol import read_address
 from agent_terminal.instance import WINDOW_TITLE
 from agent_terminal.pty_session import kill_tree
+from agent_terminal.settings import Settings
 
 ROOT = Path(__file__).resolve().parents[2]
 FAKE_AGENT = Path(__file__).with_name("fake-agent.ps1")
@@ -43,6 +45,23 @@ GIT_IDENTITY = {
 }
 # Where each run's fake Claude home sits: straight under the system temp directory.
 CLAUDE_HOMES = "at-ch"
+# The shell every tab the app opens starts, as the app reads its default.
+SHELL = Settings.model_fields["shell"].default
+
+
+def missing_shell(which: Callable[[str], str | None] = shutil.which) -> str:
+    """Why this machine cannot run the app's tabs; "" when it can.
+
+    Without it on PATH every tab exits as it opens, and the tests waiting on one time out
+    with "tab never became ready" -- 31 of 53 on a PC with no PowerShell 7 (07a58864),
+    which read as 31 app bugs to the fixer reproducing them.
+    """
+    if which(SHELL):
+        return ""
+    return (
+        f"{SHELL} is not on PATH, and every tab the app opens starts it: install "
+        "PowerShell 7 (winget install Microsoft.PowerShell), then open a new shell"
+    )
 
 
 class FirstLaunch:

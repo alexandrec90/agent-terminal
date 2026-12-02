@@ -13,9 +13,11 @@ from driver import (
     WAIT_SECONDS,
     App,
     DevToolsError,
+    SHELL,
     FirstLaunch,
     Window,
     claude_home,
+    missing_shell,
     no_window,
     tail,
     truthy,
@@ -35,6 +37,23 @@ class Page:
     async def receive_json(self) -> dict[str, Any]:
         value = self.seen.pop(0)
         return {"id": self.sent[-1]["id"], "result": {"result": {"value": value}}}
+
+
+def test_the_shell_checked_is_the_one_the_app_starts():
+    assert SHELL == "pwsh"
+
+
+def test_a_machine_with_the_shell_has_nothing_missing():
+    assert missing_shell(lambda name: f"C:\\bin\\{name}.exe") == ""
+
+
+def test_a_machine_without_the_shell_is_told_what_to_install():
+    """07a58864: with no PowerShell 7, 31 tests each timed out on a tab that exited."""
+    asked = []
+    missing = missing_shell(lambda name: asked.append(name))
+    assert asked == ["pwsh"]
+    assert missing.startswith("pwsh is not on PATH")
+    assert "winget install Microsoft.PowerShell" in missing
 
 
 def test_truthy_asks_the_page_and_keeps_the_value():

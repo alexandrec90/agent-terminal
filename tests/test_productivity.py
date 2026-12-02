@@ -22,7 +22,7 @@ from agent_terminal.productivity import (
     is_prompt,
     load_prs,
     mark_own,
-    parse_search,
+    parse_page,
     project_of,
     repository_of,
     save_prs,
@@ -53,29 +53,32 @@ def stamp(minute: int) -> str:
     return (datetime(2026, 11, 20) + timedelta(minutes=minute)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def reply(prs: list[CreatedPr]) -> str:
+def reply(prs: list[CreatedPr], following: str | None = None) -> str:
     nodes = [{"url": p.url, "createdAt": p.created_at, "headRefName": p.head} for p in prs]
-    return json.dumps({"data": {"search": {"nodes": nodes}}})
+    info = {"hasNextPage": following is not None, "endCursor": following}
+    return json.dumps({"data": {"viewer": {"pullRequests": {"pageInfo": info, "nodes": nodes}}}})
 
 
 class FakeGh:
-    """Answers a search the way GitHub does: oldest first, from `created:>=`, one page."""
+    """Answers the list the way GitHub does: newest first, a page at a time, each page's
+    cursor naming where the next begins."""
 
     def __init__(self, prs: list[CreatedPr] | None = None, error: Exception | None = None) -> None:
         self.prs = prs or []
         self.error = error
-        self.queries: list[str] = []
+        self.cursors: list[str | None] = []
 
     def run(self, _where: Path, *args: str) -> str:
         if self.error:
             raise self.error
-        query = next(arg for arg in args if arg.startswith("q="))
-        self.queries.append(query)
-        _, _, since = query.partition("created:>=")
-        matching = sorted(
-            (pr for pr in self.prs if pr.created_at >= since), key=lambda pr: pr.created_at
-        )
-        return reply(matching[: productivity.PAGE_SIZE])
+        assert any(arg.startswith("query=") for arg in args)
+        cursor = next((arg[len("cursor=") :] for arg in args if arg.startswith("cursor=")), None)
+        self.cursors.append(cursor)
+        newest_first = sorted(self.prs, key=lambda pr: pr.created_at, reverse=True)
+        start = int(cursor) if cursor is not None else 0
+        end = start + productivity.PAGE_SIZE
+        following = str(end) if end < len(newest_first) else None
+        return reply(newest_first[start:end], following)
 
 
 @pytest.mark.parametrize(
@@ -227,29 +230,66 @@ def test_a_known_pr_fetched_again_keeps_its_mark():
 
 
 @pytest.mark.parametrize(
-    "text", ["", "{}", '{"data": {"search": null}}', reply([CreatedPr("1", "soon", "h")])]
+    "text",
+    [
+        "",
+        "{}",
+        '{"data": {"viewer": null}}',
+        '{"data": {"viewer": {"pullRequests": {"nodes": []}}}}',
+        '{"data": {"viewer": {"pullRequests": {"pageInfo": {"hasNextPage": true,'
+        ' "endCursor": 7}, "nodes": []}}}}',
+        reply([CreatedPr("1", "soon", "h")]),
+    ],
 )
 def test_an_unexpected_reply_is_an_error(text):
     with pytest.raises(GhError, match="unexpected reply"):
-        parse_search(text)
+        parse_page(text)
 
 
-def test_every_page_is_fetched():
-    gh = FakeGh([CreatedPr(str(n), stamp(n), "h") for n in range(250)])
-    assert len(fetch_prs(gh, Path(), {})) == 250
-    assert "created" not in gh.queries[0].replace("sort:created-asc", "")
+def test_a_page_names_the_next():
+    pr = CreatedPr("1", stamp(0), "h")
+    assert parse_page(reply([pr], "abc")) == ([pr], "abc")
+    assert parse_page(reply([pr])) == ([pr], None)
 
 
-def test_a_page_all_in_one_second_does_not_loop():
-    gh = FakeGh([CreatedPr(str(n), stamp(0), "h") for n in range(150)])
-    assert len(fetch_prs(gh, Path(), {})) == productivity.PAGE_SIZE
+def test_with_nothing_known_every_page_is_fetched():
+    count = 2 * productivity.PAGE_SIZE + 3
+    gh = FakeGh([CreatedPr(str(n), stamp(n), "h") for n in range(count)])
+    assert len(fetch_prs(gh, Path(), {})) == count
+    assert gh.cursors == [None, str(productivity.PAGE_SIZE), str(2 * productivity.PAGE_SIZE)]
 
 
-def test_only_what_is_new_is_asked_for():
-    known = {"old": CreatedPr("old", "2026-11-20T12:00:00Z", "h")}
-    gh = FakeGh([CreatedPr("new", "2026-11-21T00:00:00Z", "h")])
-    assert set(fetch_prs(gh, Path(), known)) == {"old", "new"}
-    assert gh.queries[0].endswith("created:>=2026-11-19T12:00:00Z")
+def test_paging_stops_once_past_what_is_known():
+    count = 3 * productivity.PAGE_SIZE
+    prs = [CreatedPr(str(n), stamp(n), "h") for n in range(count)]
+    known = {"old": CreatedPr("old", stamp(count - 10), "h")}
+    gh = FakeGh(prs)
+    found = fetch_prs(gh, Path(), known)
+    assert gh.cursors == [None]
+    assert {str(n) for n in range(count - 9, count)} <= set(found)
+
+
+def test_a_pr_opened_just_before_the_newest_known_is_still_found():
+    """The list is read a little past the newest known, not exactly to it."""
+    known = {"newest": CreatedPr("newest", stamp(10), "h")}
+    # The first page ends a minute before the newest known; the second holds one more.
+    first = [CreatedPr(str(n), stamp(9), "h") for n in range(productivity.PAGE_SIZE - 1)]
+    late = CreatedPr("late", stamp(8), "h")
+    gh = FakeGh([known["newest"], *first, late])
+    assert "late" in fetch_prs(gh, Path(), known)
+    assert len(gh.cursors) == 2
+
+
+def test_an_empty_list_is_what_was_known():
+    known = {"1": CreatedPr("1", stamp(0), "h", own=True)}
+    assert fetch_prs(FakeGh(), Path(), known) == known
+
+
+def test_a_pr_github_search_has_not_indexed_is_found():
+    """Regression: the search index lagged new PRs by an hour, so a day's count read 0."""
+    known = {"old": CreatedPr("old", "2026-12-02T07:18:17Z", "h")}
+    new = CreatedPr("new", "2026-12-02T16:48:53Z", "worktree-x")
+    assert set(fetch_prs(FakeGh([new, known["old"]]), Path(), known)) == {"old", "new"}
 
 
 def test_prs_survive_a_save(tmp_path):
@@ -395,7 +435,7 @@ def test_without_gh_it_is_not_asked_again(tmp_path):
         await counts.poll_prs()
 
     drive(tmp_path, gh, body)
-    assert gh.queries == []
+    assert gh.cursors == []
 
 
 def test_a_page_that_reloads_is_told_again(tmp_path):

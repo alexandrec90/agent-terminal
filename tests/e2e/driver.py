@@ -181,7 +181,7 @@ PAGE_FACTS = (
     " reloads: sessionStorage.getItem('agent-terminal:vendor-reloads'),"
     " note: sessionStorage.getItem('agent-terminal:vendor-note'),"
     " requests: performance.getEntriesByType('resource').map((e) =>"
-    "  `${new URL(e.name).pathname} ${e.responseStatus ?? '?'} ${e.decodedBodySize}B`)"
+    "  `${new URL(e.name).pathname} ${e.responseStatus ?? '?'} ${e.decodedBodySize}B ${e.transferSize}T`)"
     "})"
 )
 

@@ -6,10 +6,11 @@ from urllib.parse import urlsplit
 
 import aiohttp
 import pytest
+from aiohttp import web
 
 from agent_terminal import server as server_module
 from agent_terminal.errors import ErrorLog
-from agent_terminal.server import HOST, Backend, request_allowed
+from agent_terminal.server import HOST, Backend, never_cached, request_allowed
 from agent_terminal.settings import Settings
 from agent_terminal.updates import UpdateStatus
 
@@ -237,6 +238,30 @@ def test_the_page_and_its_scripts_are_served(backend):
             for path in ("/", "/app.js", "/style.css", "/vendor/xterm.js"):
                 async with session.get(origin_of(backend) + path) as response:
                     assert response.status == 200, path
+
+    asyncio.run(body())
+
+
+def test_the_page_and_its_scripts_are_never_cached(backend):
+    # A reload is how the page recovers a script that did not run; a cached copy would
+    # hand it the same bytes again.
+    async def body():
+        async with aiohttp.ClientSession() as session:
+            for path in ("/", "/index.html", "/vendor.js", "/vendor/xterm.js"):
+                async with session.get(origin_of(backend) + path) as response:
+                    assert response.headers.get("Cache-Control") == "no-store", path
+
+    asyncio.run(body())
+
+
+def test_a_socket_upgrade_carries_no_cache_header():
+    async def body():
+        socket = web.WebSocketResponse()
+        await never_cached(None, socket)
+        assert "Cache-Control" not in socket.headers
+        plain = web.Response(text="x")
+        await never_cached(None, plain)
+        assert plain.headers["Cache-Control"] == "no-store"
 
     asyncio.run(body())
 

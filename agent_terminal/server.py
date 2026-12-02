@@ -31,6 +31,19 @@ from agent_terminal.updates import AppControl, AppOrigin
 
 log = logging.getLogger(__name__)
 
+
+async def never_cached(_request: web.Request, response: web.StreamResponse) -> None:
+    """Keep every page file out of the browser's cache, so a reload fetches it again.
+
+    The page's recovery from a vendored script or module that did not run is to reload
+    (`vendor.js`, `index.html`). Cached, the script came back as the same bytes each time:
+    the hosted runner showed `vendor/xterm.js` fetched whole (status 200, every byte) but
+    never run, through all five reloads. Nothing is lost: the files are on loopback.
+    """
+    if not isinstance(response, web.WebSocketResponse):
+        response.headers["Cache-Control"] = "no-store"
+
+
 WEB_ROOT = Path(__file__).parent / "web"
 HOST = "127.0.0.1"
 SHUTDOWN_TIMEOUT_SECONDS = 15
@@ -181,6 +194,7 @@ class Backend:
             await self._hosted.connect()
         self._control.start()
         app = web.Application()
+        app.on_response_prepare.append(never_cached)
         app.router.add_get("/", self._index)
         app.router.add_get("/ws", self._websocket)
         app.router.add_static("/", self._web_root)

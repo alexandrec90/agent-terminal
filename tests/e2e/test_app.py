@@ -508,6 +508,29 @@ def test_closing_a_group_asks_then_closes_every_session_in_it(tmp_path):
     scenario(tmp_path, body)
 
 
+def test_a_cancel_does_not_take_the_next_confirmations_action(tmp_path):
+    # `close()` queues the dialog's `close` event: one from a cancel used to land after
+    # the next confirmation opened and clear its action, so its OK did nothing. The
+    # pause lets that queued event fire, as the hosted runner's timing once did.
+    async def body(_app: App, window: Window) -> None:
+        ran = await window.js(
+            "(async () => {"
+            " const { confirmAction } = await import('./confirm.js');"
+            " const ran = [];"
+            " confirmAction('First?', 'Do it', () => ran.push('first'));"
+            " document.getElementById('confirm-cancel').click();"
+            " confirmAction('Second?', 'Do it', () => ran.push('second'));"
+            " await new Promise((resolve) => setTimeout(resolve, 200));"
+            " document.getElementById('confirm-ok').click();"
+            " return ran;"
+            "})()"
+        )
+        assert ran == ["second"]
+        assert await window.js("document.getElementById('confirm').open") is False
+
+    scenario(tmp_path, body)
+
+
 async def type_filter(window: Window, text: str) -> None:
     """Type into the sidebar's filter box: each keystroke is an `input` event, no Enter."""
     await window.js(

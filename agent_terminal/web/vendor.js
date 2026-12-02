@@ -29,7 +29,8 @@ function fetched(src) {
   const entry = performance.getEntriesByName(url).at(-1);
   if (!entry) return `${src} (never requested)`;
   const status = entry.responseStatus ?? "?";
-  return `${src} (status ${status}, ${entry.decodedBodySize} bytes)`;
+  // `transferSize` 0 is a copy from the cache, which a reload would only get again.
+  return `${src} (status ${status}, ${entry.decodedBodySize} bytes, ${entry.transferSize} transferred)`;
 }
 
 const missing = Object.entries(VENDORED)

@@ -17,12 +17,20 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from driver import GIT_IDENTITY, App, Window, claude_home
+from driver import GIT_IDENTITY, App, Window, claude_home, missing_shell
 from fake_agent import PROMPT
 
 from agent_terminal import clipboard
 
 pytestmark = pytest.mark.ci_e2e
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _tabs_can_start():
+    """One line naming what this machine lacks, in place of a timeout per test."""
+    missing = missing_shell()
+    if missing:
+        pytest.fail(missing)
 
 
 @pytest.fixture(autouse=True)

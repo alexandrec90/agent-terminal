@@ -30,6 +30,7 @@ scripts/lint-all.py::conftest_root
 scripts/lint-all.py::desktop_section
 scripts/lint-all.py::desktop_targets
 scripts/lint-all.py::dotnet_sdk_missing
+scripts/lint-all.py::echo_in_ci
 scripts/lint-all.py::env_files
 scripts/lint-all.py::explicit_paths
 scripts/lint-all.py::frontend_section
@@ -83,6 +84,7 @@ scripts/run-tests.py::default_branch
 scripts/run-tests.py::desktop_sources
 scripts/run-tests.py::dotnet_sdk_missing
 scripts/run-tests.py::durations_report
+scripts/run-tests.py::echo_in_ci
 scripts/run-tests.py::explicit_runs
 scripts/run-tests.py::file_durations
 scripts/run-tests.py::filter_output

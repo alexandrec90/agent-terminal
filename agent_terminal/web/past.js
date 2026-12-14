@@ -2,7 +2,7 @@
 // that no tab has open. Titles are what the user typed, so they only ever go in as text.
 
 import { icon } from "./icons.js";
-import { fullOnHover, prChipFace, shipChip, span } from "./sidebar.js";
+import { prChipFace, shipChip, span } from "./sidebar.js";
 
 const AGENT_NAMES = { claude: "Claude", codex: "Codex" };
 const MINUTE = 60;
@@ -55,12 +55,11 @@ export function renderPastSession(session, now, resume) {
   row.type = "button";
   row.className = "past-session";
   row.dataset.session = session.session_id;
-  row.title = session.tree;
+  const title = session.title || untitled(session);
+  // The full title first, as CSS may cut it to "...", then where the session ran.
+  row.title = `${title}\n${session.tree}`;
   const main = span("tab-main", "");
-  main.append(
-    fullOnHover(span("tab-title", session.title || untitled(session))),
-    span("tab-meta", sessionMeta(session, now)),
-  );
+  main.append(span("tab-title", title), span("tab-meta", sessionMeta(session, now)));
   const chips = stateChips(session);
   if (chips.length) {
     const holder = span("past-chips", "");

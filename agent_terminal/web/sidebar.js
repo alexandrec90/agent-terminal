@@ -326,15 +326,17 @@ export function span(className, text) {
   return element;
 }
 
-// A title cut to "..." by CSS shows in full on hover. Only when cut, so a title that
-// fits leaves the row's own hint to show.
-export function fullOnHover(element) {
-  element.addEventListener("mouseenter", () => {
-    const cut = element.scrollWidth > element.clientWidth;
-    if (cut) element.title = element.textContent;
-    else element.removeAttribute("title");
-  });
-  return element;
+// A row's tooltip: its full title first, as CSS may cut it to "...", then what the row
+// does. Built with the row rather than on hover, because the sidebar rebuilds its rows
+// on every update and a rebuilt row under a still pointer never sees a mouseenter.
+export function tabHint(tab, needle) {
+  const lines = [tabName(tab)];
+  if (tab.limited_until) lines.push(limitHint(tab));
+  if (tab.status === "asleep") lines.push("Asleep to save memory: click to resume");
+  lines.push(
+    needle ? "Right-click to mark for later" : "Right-click to mark for later; drag to reorder",
+  );
+  return lines.join("\n");
 }
 
 // The icon says where the PR stands; the text says which PR, and names any state the
@@ -386,16 +388,12 @@ function renderTab(tab, groupTabs, view, actions) {
   row.dataset.id = tab.id;
   // A filtered group shows only some of its tabs: a drop among them could not say where.
   const needle = needleOf(view.filter);
-  row.title = needle
-    ? "Right-click to mark for later"
-    : "Right-click to mark for later; drag to reorder";
-  if (tab.status === "asleep") row.title = `Asleep to save memory: click to resume\n${row.title}`;
-  if (tab.limited_until) row.title = `${limitHint(tab)}\n${row.title}`;
+  row.title = tabHint(tab, needle);
   if (!needle) draggableTab(row, tab, groupTabs, actions);
 
   const main = span("tab-main", "");
   const line = span("tab-line", "");
-  line.append(fullOnHover(marked("tab-title", tabName(tab), needle)), timeLabel(tab));
+  line.append(marked("tab-title", tabName(tab), needle), timeLabel(tab));
   main.append(line, span("tab-meta", tabMeta(tab)));
   const chips = tabChips(tab, actions);
   if (chips.length) {

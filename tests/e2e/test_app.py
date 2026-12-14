@@ -433,20 +433,34 @@ def test_the_sidebar_keeps_the_width_the_user_gave_it(tmp_path):
     scenario(tmp_path, body)
 
 
-def test_a_cut_tab_title_shows_in_full_on_hover(tmp_path):
+def test_a_tabs_hover_shows_its_full_title_and_its_hint(tmp_path):
     async def body(_app: App, window: Window) -> None:
         tab_id = await open_tab(window, "alpha")
-        title = f"document.querySelector('[data-id=\"{tab_id}\"] .tab-title')"
-        hover = f"{title}.dispatchEvent(new MouseEvent('mouseenter'))"
+        row = f"document.querySelector('[data-id=\"{tab_id}\"]')"
+        name = f"{row}.querySelector('.tab-title').textContent"
+        hint = "Right-click to mark for later; drag to reorder"
+        assert await window.js(f"{row}.title") == f"{await window.js(name)}\n{hint}"
 
-        # A title that fits leaves the row's own hint to show.
-        await window.js(hover)
-        assert await window.js(f"{title}.hasAttribute('title')") is False
+        # The sidebar rebuilds its rows on every update; the tooltip is built with the row,
+        # so a rebuilt row under a still pointer keeps it. A turn finishing rebuilds it.
+        await window.type_into(tab_id, "finish\r")
+        await window.wait_class(tab_id, has("finished"), "a turn finished")
+        assert await window.js(f"{row}.title") == f"{await window.js(name)}\n{hint}"
 
         long = "long title " * 40
-        await window.js(f"{title}.textContent = {json.dumps(long)}")
-        await window.js(hover)
-        assert await window.js(f"{title}.title") == long
+        result = await window.js(
+            "import('./sidebar.js').then(m => {"
+            f" const tab = {{title: {json.dumps(long)}, agent: 'claude', status: 'idle'}};"
+            " return {plain: m.tabHint(tab, ''), filtered: m.tabHint(tab, 'long'),"
+            "  untitled: m.tabHint({title: '', agent: 'codex'}, ''),"
+            "  asleep: m.tabHint({...tab, status: 'asleep'}, '')}; })"
+        )
+        # A title CSS cuts to "..." is shown whole, above the row's hint.
+        assert result["plain"] == f"{long}\n{hint}"
+        # Filtered, a drop could not say where, so the hint drops the drag.
+        assert result["filtered"] == f"{long}\nRight-click to mark for later"
+        assert result["untitled"] == f"codex\n{hint}"
+        assert result["asleep"] == f"{long}\nAsleep to save memory: click to resume\n{hint}"
 
     scenario(tmp_path, body)
 
@@ -1283,6 +1297,10 @@ def test_a_groups_plus_offers_its_unopened_sessions_with_their_state(tmp_path):
         assert await window.js(f"{row}.querySelector('.tab-title').textContent") == (
             "Earlier <b>work</b>"
         )
+        # Hovering shows the whole title, which CSS may cut, then where it ran.
+        lines = await window.js(f"{row}.title.split('\\n')")
+        assert lines[0] == "Earlier <b>work</b>"
+        assert lines[1].endswith("earlier")
         chips = f"[...{row}.querySelectorAll('.tab-chip')].map(c => c.textContent)"
         assert await window.js(chips) == ["ship queued", "PR #12"]
         # The tab already open is not offered.

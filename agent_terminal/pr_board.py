@@ -166,10 +166,7 @@ class PrBoard:
         repository, branch = facts.repository, facts.branch
         if repository is None or branch is None or branch in TRUNK_BRANCHES:
             return True
-        return (
-            self.pr_for(repository, branch) is not None
-            or (repository, branch) in self._answered
-        )
+        return self.pr_for(repository, branch) is not None or (repository, branch) in self._answered
 
     def shown_pr(self, facts: TabFacts) -> tuple[Path | None, PullRequest | None]:
         """The PR a tab shows, and its repository: its tree's branch's, else the one of

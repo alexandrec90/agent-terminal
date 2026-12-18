@@ -28,7 +28,11 @@ def test_tabs_sleep_after_a_quarter_of_an_hour_by_default(monkeypatch):
 
 
 def test_local_tabs_default_to_offline_ais_store_and_router(monkeypatch):
-    for name in ("OFFLINE_AI_HOME", "AGENT_TERMINAL_LOCAL_CLIENTS_DIR", "AGENT_TERMINAL_LOCAL_CLIENT"):
+    for name in (
+        "OFFLINE_AI_HOME",
+        "AGENT_TERMINAL_LOCAL_CLIENTS_DIR",
+        "AGENT_TERMINAL_LOCAL_CLIENT",
+    ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("AGENT_TERMINAL_LOCAL_ROUTER_URL", raising=False)
     settings = Settings()

@@ -68,7 +68,7 @@ class StubRouter:
             def log_message(self, *_: object) -> None:
                 return
 
-            def do_GET(self) -> None:  # noqa: N802 - http.server's own name
+            def do_GET(self) -> None:
                 stub.asked.append(self.path)
                 status, headers, body = stub.routes.get(self.path, (404, {}, b"{}"))
                 self.send_response(status)

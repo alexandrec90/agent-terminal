@@ -743,7 +743,11 @@ def test_claude_code_on_the_profile_asks_for_trust_as_claude_does(tmp_path):
         live = rig.runner.add(tab)
         launch = rig.runner._first_launch(live)
         assert live.awaiting_trust and live.worktree_after_trust
-        assert launch.argv == ["claude", "--settings", str(Path("C:/clients/claude-code/settings.json"))]
+        assert launch.argv == [
+            "claude",
+            "--settings",
+            str(Path("C:/clients/claude-code/settings.json")),
+        ]
 
     run(tmp_path, body)
 
@@ -799,7 +803,9 @@ def test_a_tool_that_reports_its_state_is_not_read_from_quiet(tmp_path):
 def test_an_adopted_quiet_tool_is_read_from_quiet_too(tmp_path):
     async def body(rig: Rig) -> None:
         rig.runner._sessions = Adopting()
-        live = rig.runner.adopt(local_tab(tmp_path, "aider"), Survivor(tab_id="t", key="k", alive=True))
+        live = rig.runner.adopt(
+            local_tab(tmp_path, "aider"), Survivor(tab_id="t", key="k", alive=True)
+        )
         assert live.quiet is not None
         shell = rig.runner.adopt(
             local_tab(tmp_path, "aider"),

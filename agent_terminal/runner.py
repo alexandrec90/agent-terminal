@@ -417,9 +417,7 @@ class TabRunner:
         state = live.quiet.on_output(time.monotonic())
         if live.quiet_timer is not None:
             live.quiet_timer.cancel()
-        live.quiet_timer = self._loop.call_later(
-            live.quiet.quiet_seconds, self._quiet_check, live
-        )
+        live.quiet_timer = self._loop.call_later(live.quiet.quiet_seconds, self._quiet_check, live)
         return state is not None and self._take(live, state)
 
     def _quiet_check(self, live: LiveTab) -> None:

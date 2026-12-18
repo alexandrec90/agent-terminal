@@ -41,7 +41,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MACHINE_ENVIRONMENT = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 USER_ENVIRONMENT = "Environment"
 
-Run =Callable[..., subprocess.CompletedProcess[str]]
+Run = Callable[..., subprocess.CompletedProcess[str]]
 
 
 @dataclass(frozen=True)

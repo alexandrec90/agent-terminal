@@ -53,17 +53,17 @@ class FakeWinreg:
     def __init__(self, paths: dict[tuple[str, str], str | None]) -> None:
         self.paths = paths
 
-    def OpenKey(self, root: str, key: str) -> FakeKey:  # noqa: N802 - winreg's own name
+    def OpenKey(self, root: str, key: str) -> FakeKey:
         if (root, key) not in self.paths:
             raise FileNotFoundError(key)
         return FakeKey(self.paths[(root, key)])
 
-    def QueryValueEx(self, key: FakeKey, name: str) -> tuple[str, int]:  # noqa: N802 - winreg's own name
+    def QueryValueEx(self, key: FakeKey, name: str) -> tuple[str, int]:
         if key.value is None:
             raise FileNotFoundError(name)
         return key.value, 2
 
-    def ExpandEnvironmentStrings(self, value: str) -> str:  # noqa: N802 - winreg's own name
+    def ExpandEnvironmentStrings(self, value: str) -> str:
         return value.replace("%SystemRoot%", r"C:\Windows")
 
 

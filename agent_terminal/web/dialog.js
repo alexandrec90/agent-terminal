@@ -9,7 +9,7 @@
 // GitHub repositories not yet in it can be cloned in, or a new project made from devkit's
 // templates.
 
-import { confirmAction } from "./confirm.js";
+import { ProjectDeletion } from "./deletion.js";
 import { icon } from "./icons.js";
 import { PastSessions } from "./past.js";
 import { RemoteRepos } from "./remote.js";
@@ -95,6 +95,14 @@ export class NewTabDialog {
       create: requests.newProject,
       created: (path) => this.onCloned(path),
     });
+    this.deletion = new ProjectDeletion({
+      remove: requests.deleteProject,
+      shown: () => this.dialog.open,
+      say: (text, progress) => this.say(text, progress),
+      gone: (path) => {
+        if (this.requested === path) this.choose("");
+      },
+    });
     this.wire();
   }
 
@@ -163,11 +171,6 @@ export class NewTabDialog {
     this.message.classList.toggle("progress", progress);
   }
 
-  deleteProject(message, force) {
-    this.say(`Retiring and deleting ${message.name}…`, true);
-    this.requests.deleteProject(message.requested, force);
-  }
-
   renderProjects() {
     const items = this.projects.map((project) => {
       const item = document.createElement("div");
@@ -197,45 +200,6 @@ export class NewTabDialog {
     });
     this.projectList.replaceChildren(...items);
     this.markSelected();
-  }
-
-  // The backend's account of what deleting a project would lose; asked before every delete.
-  setDeletion(message) {
-    if (!this.dialog.open) return;
-    if (message.error) {
-      this.say(message.error);
-      return;
-    }
-    const lines = [`Move ${message.name} to the Recycle Bin?`];
-    if (message.risks.length) lines.push("Only on this machine:", ...message.risks);
-    else lines.push("Everything in it is pushed to a remote.");
-    const retire = message.retire ?? { steps: [], notes: [] };
-    if (retire.steps.length) {
-      lines.push("First, devkit's retire-project.py will:", ...retire.steps.map((s) => `• ${s}`));
-    }
-    lines.push(...retire.notes);
-    confirmAction(lines, "Delete", () => this.deleteProject(message, false));
-  }
-
-  setDeleted(message) {
-    if (!this.dialog.open) return;
-    if (message.error && message.can_force) {
-      // devkit's registry gate: unpushed work or a live box. Its words, then a choice.
-      const lines = [
-        `devkit refused to retire ${message.name}:`,
-        message.error,
-        "Delete anyway retires it over that (--force), then moves the folder to the Recycle Bin.",
-      ];
-      confirmAction(lines, "Delete anyway", () => this.deleteProject(message, true));
-      this.say(message.error);
-      return;
-    }
-    if (message.error) {
-      this.say(message.error);
-      return;
-    }
-    this.say("");
-    if (this.requested === message.requested) this.choose("");
   }
 
   // A finished clone, or a created project, is chosen, ready to start a session in.

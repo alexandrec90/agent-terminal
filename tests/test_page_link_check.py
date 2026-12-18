@@ -18,9 +18,7 @@ def line(time: str, message: str, day: str = "2026-12-17") -> str:
 
 
 def values(*lines: str) -> dict[str, int]:
-    return {
-        name: int(value) for name, value in (r.split(" = ") for r in check.report(lines, NOW))
-    }
+    return {name: int(value) for name, value in (r.split(" = ") for r in check.report(lines, NOW))}
 
 
 def test_a_connection_that_came_back_is_a_recovered_drop():

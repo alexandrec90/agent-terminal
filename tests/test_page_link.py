@@ -1,6 +1,6 @@
 import asyncio
 
-from agent_terminal.page_link import PageLink
+from agent_terminal.page_link import PageLink, PageSocket
 
 
 class FakeSocket:
@@ -93,5 +93,17 @@ def test_the_old_socket_ending_late_leaves_the_new_page_connected():
         link.detach(old)
         assert await link.send("a") is True
         assert new.sent == ["a"]
+
+    asyncio.run(body())
+
+
+def test_any_socket_with_closed_and_send_str_is_a_page_socket():
+    # PageSocket is structural: mypy checks this assignment, and the link sends through it.
+    async def body():
+        socket: PageSocket = FakeSocket()
+        link = PageLink()
+        link.attach(socket)
+        assert socket.closed is False
+        assert await link.send("a") is True
 
     asyncio.run(body())

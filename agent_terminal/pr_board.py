@@ -39,6 +39,8 @@ LOCAL_SCAN_SECONDS = 5.0
 # Runs git in every tab's tree, so not as often as the files are read.
 DELIVERY_SECONDS = 15.0
 GH_CONCURRENCY = 4
+# What `_ask` returns when `gh` gave no answer, which is not the same as "no PR".
+UNANSWERED: Any = object()
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,9 @@ class PrBoard:
         self._gh = gh or Gh(settings)
         self._open: dict[Path, list[PullRequest]] = {}
         self._by_branch: dict[tuple[Path, str], PullRequest] = {}
+        # Branches GitHub has answered about, PR or none: a tab whose branch it has not
+        # may have shipped already, so it is offered no land.
+        self._answered: set[tuple[Path, str]] = set()
         self._prompts: dict[tuple[Path, int], OpenPrompt] = {}
         self._facts: dict[str, TabFacts] = {}
         self._sessions = SessionBranches(settings.claude_home)
@@ -154,6 +159,14 @@ class PrBoard:
         builds on, so never its session's PR from another branch."""
         facts = self._facts.get(tab_id, TabFacts())
         return self.pr_for(facts.repository, facts.branch)
+
+    def pr_known(self, facts: TabFacts) -> bool:
+        """Whether a tab's own branch's PR, or that it has none, is known. Without it a
+        tree whose PR squash-merged reads as work never shipped."""
+        repository, branch = facts.repository, facts.branch
+        if repository is None or branch is None or branch in TRUNK_BRANCHES:
+            return True
+        return self.pr_for(repository, branch) is not None or (repository, branch) in self._answered
 
     def shown_pr(self, facts: TabFacts) -> tuple[Path | None, PullRequest | None]:
         """The PR a tab shows, and its repository: its tree's branch's, else the one of
@@ -251,7 +264,8 @@ class PrBoard:
             facts = self._facts.get(tab.id, TabFacts())
             pr = self.pr_of_tab(tab.id)
             shown = self.shown_pr(facts) if pr is None else (None, None)
-            wanted.append((tab.id, agents.tab_tree(tab), tab.agent, facts, pr, shown))
+            known = self.pr_known(facts)
+            wanted.append((tab.id, agents.tab_tree(tab), tab.agent, facts, pr, shown, known))
         delivery = self._delivery
 
         def read_one(
@@ -260,8 +274,11 @@ class PrBoard:
             facts: TabFacts,
             pr: PullRequest | None,
             shown: tuple[Path | None, PullRequest | None],
+            known: bool,
         ) -> Progress:
             progress = delivery.read(tree, agent, facts.repository, facts.ship, pr)
+            if not known:
+                progress = replace(progress, land=NO_ACTION)
             repository, session_pr = shown
             if repository is None or session_pr is None:
                 return progress
@@ -271,8 +288,8 @@ class PrBoard:
 
         def read_all() -> dict[str, Progress]:
             return {
-                tab_id: read_one(tree, agent, facts, pr, shown)
-                for tab_id, tree, agent, facts, pr, shown in wanted
+                tab_id: read_one(tree, agent, facts, pr, shown, known)
+                for tab_id, tree, agent, facts, pr, shown, known in wanted
             }
 
         self._delivery_started += 1
@@ -319,7 +336,7 @@ class PrBoard:
         async def one(target: Path) -> None:
             async with limit:
                 open_prs = await self._ask(self._gh.list_open, target)
-                if open_prs is None:
+                if open_prs is UNANSWERED:
                     return
                 self._open[target] = open_prs
                 found = await self._loop.run_in_executor(
@@ -344,14 +361,17 @@ class PrBoard:
             if any(pr.head == branch for pr in self._open.get(repository, ())):
                 continue
             found = await self._ask(self._gh.for_branch, repository, branch)
+            if found is UNANSWERED:
+                continue
+            self._answered.add((repository, branch))
             if found is not None:
                 self._by_branch[(repository, branch)] = found
 
     async def _ask(self, call: Callable[..., Any], *args: Any) -> Any:
-        """Run a `gh` call off the loop. A failure is logged once per message and reads as
-        no answer, leaving what was last known in place."""
+        """Run a `gh` call off the loop. A failure is logged once per message and returns
+        `UNANSWERED`, leaving what was last known in place."""
         if self._gh_missing:
-            return None
+            return UNANSWERED
         try:
             return await self._loop.run_in_executor(None, call, *args)
         except GhMissing as exc:
@@ -361,7 +381,7 @@ class PrBoard:
             if str(exc) not in self._complained:
                 self._complained.add(str(exc))
                 log.warning("gh failed for %s: %s", args[0], exc)
-        return None
+        return UNANSWERED
 
     # --- what `PrRequests` needs to know ---
 
@@ -378,3 +398,4 @@ class PrBoard:
         for key, pr in list(self._by_branch.items()):
             if key[0] == repository and pr.number == number:
                 del self._by_branch[key]
+                self._answered.discard(key)

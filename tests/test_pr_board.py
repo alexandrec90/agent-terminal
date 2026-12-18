@@ -51,6 +51,7 @@ class FakeGh(Gh):
         self.branches: dict[str, PullRequest] = {}
         self.branch_calls: list[str] = []
         self.list_error: Exception | None = None
+        self.branch_error: Exception | None = None
         self.action_error: Exception | None = None
         self.merged: list[int] = []
         self.closed: list[int] = []
@@ -62,6 +63,8 @@ class FakeGh(Gh):
 
     def for_branch(self, repository: Path, branch: str) -> PullRequest | None:
         self.branch_calls.append(branch)
+        if self.branch_error:
+            raise self.branch_error
         return self.branches.get(branch)
 
     def detail(self, repository: Path, number: int) -> dict[str, Any]:
@@ -338,6 +341,67 @@ async def test_a_land_that_made_no_pr_is_offered_again(rig):
     await rig.board.scan()
     rig.board.hold_land(tab.id)
     await rig.board.release_land(tab)
+    assert rig.board.tab_fields(tab)["land"] == "create"
+
+
+@run
+async def test_a_branch_gh_could_not_look_up_offers_no_land(rig):
+    # gh failing reads as no PR, and a squash-merged tree's commits as never shipped.
+    tab = landable(rig)
+    rig.gh.branch_error = GhError("unable to find git executable in PATH")
+    await rig.board.scan()
+    await rig.board.check_delivery()
+    assert rig.board.tab_fields(tab)["land"] == ""
+
+    rig.gh.branch_error = None
+    await rig.board.refresh()
+    await rig.board.check_delivery()
+    assert rig.board.tab_fields(tab)["land"] == "create"
+
+
+@run
+async def test_a_failed_lookup_keeps_the_pr_last_known(rig):
+    tab = landable(rig)
+    rig.gh.branches["worktree-a"] = replace(landed(tab), ci="pending")
+    await rig.board.scan()
+    rig.gh.branch_error = GhError("HTTP 502")
+    await rig.board.refresh()
+    await rig.board.check_delivery()
+    fields = rig.board.tab_fields(tab)
+    assert fields["pr"]["number"] == 7
+    assert fields["land"] == ""
+
+
+@run
+async def test_without_gh_no_land_is_offered(rig):
+    tab = landable(rig)
+    rig.gh.list_error = GhMissing("no gh")
+    await rig.board.refresh()
+    await rig.board.scan()
+    await rig.board.check_delivery()
+    assert rig.board.tab_fields(tab)["land"] == ""
+
+
+@run
+async def test_a_forgotten_pr_offers_no_land_until_asked_again(rig):
+    tab = landable(rig)
+    rig.gh.branches["worktree-a"] = make_pr(7, state="CLOSED")
+    await rig.board.scan()
+    rig.board.forget(rig.key(), 7)
+    await rig.board.check_delivery()
+    assert rig.board.tab_fields(tab)["land"] == ""
+
+
+@run
+async def test_a_tab_on_the_trunk_needs_no_lookup_to_land(rig):
+    git(rig.repository, "update-ref", "refs/remotes/origin/main", "HEAD")
+    skill = rig.repository / ".claude" / "skills" / "land" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("land")
+    tab = rig.tab(rig.repository)
+    rig.gh.branch_error = GhError("HTTP 502")
+    await rig.board.scan()
+    await rig.board.check_delivery()
     assert rig.board.tab_fields(tab)["land"] == "create"
 
 

@@ -171,9 +171,12 @@ def run(coroutine_function):
     names = inspect.signature(coroutine_function).parameters
 
     def wrapper(tmp_path, monkeypatch, caplog):
+        fixtures = {"monkeypatch": monkeypatch, "caplog": caplog}
+        unknown = set(names) - {"rig", *fixtures}
+        assert not unknown, f"@run passes only rig, monkeypatch and caplog, not {unknown}"
+
         async def body():
             instance = Rig(tmp_path, asyncio.get_running_loop())
-            fixtures = {"monkeypatch": monkeypatch, "caplog": caplog}
             extra = {name: value for name, value in fixtures.items() if name in names}
             try:
                 await coroutine_function(instance, **extra)

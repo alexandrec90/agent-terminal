@@ -22,7 +22,7 @@ from agent_terminal.pr_requests import PrRequests
 from agent_terminal.project_requests import ProjectRequests
 from agent_terminal.scaffold import NewProjectRequests
 from agent_terminal.prs import Gh
-from agent_terminal.runner import RunnerEvents, TabRunner
+from agent_terminal.runner import LiveTab, RunnerEvents, TabRunner
 from agent_terminal.sessions import LocalSessions, SessionSource
 from agent_terminal.settings import Settings
 from agent_terminal.sleeper import Sleeper, SleeperLinks
@@ -48,6 +48,26 @@ def switch_view(tabs: list[Tab], leaving: str | None, arriving: str | None) -> s
         if tab.id in (leaving, arriving):
             tab.attention = attention.seen(tab.attention)
     return arriving
+
+
+def first_active(tabs: list[Tab], saved: str | None) -> str | None:
+    """The tab to show on a restore: the one saved as active, or the first if it is gone."""
+    if any(tab.id == saved for tab in tabs):
+        return saved
+    return tabs[0].id if tabs else None
+
+
+def tab_state(tab: Tab, live: LiveTab, settings: Settings, board: PrBoard) -> dict[str, Any]:
+    """One tab as the page draws it: its record, its process's state and its PR's."""
+    return {
+        **tab.to_dict(),
+        "status": live.status,
+        "awaiting_trust": live.awaiting_trust,
+        "limited_until": live.limited_until,
+        "backend": live.backend,
+        "resumes_after_limit": settings.resume_after_limit,
+        **board.tab_fields(tab),
+    }
 
 
 class TabManager:
@@ -258,15 +278,7 @@ class TabManager:
     def _emit_state(self) -> None:
         live = self.runner.live
         tabs = [
-            {
-                **tab.to_dict(),
-                "status": live[tab.id].status,
-                "awaiting_trust": live[tab.id].awaiting_trust,
-                "limited_until": live[tab.id].limited_until,
-                "backend": live[tab.id].backend,
-                "resumes_after_limit": self._settings.resume_after_limit,
-                **self.board.tab_fields(tab),
-            }
+            tab_state(tab, live[tab.id], self._settings, self.board)
             for tab in self._tabs
             if tab.id in live
         ]
@@ -305,9 +317,7 @@ class TabManager:
         self._ordering.restore(snapshot.group_order)
         self._groups.restore(snapshot.folded, snapshot.hidden, snapshot.kept, self._tabs)
         self._sidebar.value = snapshot.sidebar_width
-        ids = {tab.id for tab in self._tabs}
-        fallback = self._tabs[0].id if self._tabs else None
-        self._active_id = snapshot.active_id if snapshot.active_id in ids else fallback
+        self._active_id = first_active(self._tabs, snapshot.active_id)
         survivors = await self.sessions.survivors()
         # From here to the screens, nothing awaits: what an adopted process says next
         # must reach the page after its screen, not before.

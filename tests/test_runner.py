@@ -1,8 +1,10 @@
 import asyncio
 import json
+import time
 from pathlib import Path
 from typing import Any
 
+from agent_terminal import agents
 from agent_terminal.attention import BLOCKED, EXITED, IDLE, NEEDS_INPUT, WORKING
 from agent_terminal.pty_session import PtyProcess, SpawnError
 from agent_terminal.runner import (
@@ -445,6 +447,97 @@ def test_close_all_empties_the_table(tmp_path):
         rig.runner.add(make_tab(tmp_path))
         await rig.runner.close_all()
         assert rig.runner.live == {}
+
+    run(tmp_path, body)
+
+
+class Ending(Remembering):
+    """A session that records each time it is ended."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.closed = 0
+
+    def close(self) -> None:
+        self.closed += 1
+
+
+def booting(rig: Rig, tmp_path: Path, seconds: float) -> Ending:
+    """A tab whose Claude is `seconds` short of having booted."""
+    live = rig.runner.add(make_tab(tmp_path))
+    live.session = session = Ending()
+    live.booting_until = time.monotonic() + seconds
+    return session
+
+
+def test_a_closed_tab_s_claude_still_booting_is_ended_once_booted(tmp_path):
+    """The bug: Claude Code 2.1.352 counts a fullscreen launch ended in its first seconds
+    as a crash of the renderer, and starts the machine's next Claude classic. Waking a tab
+    asleep and closing it at a glance did exactly that."""
+
+    async def body(rig: Rig) -> None:
+        session = booting(rig, tmp_path, 0.05)
+        await rig.runner.close("t")
+        assert "t" not in rig.runner.live
+        assert session.closed == 0
+        await settle(lambda: session.closed == 1)
+        assert session.closed == 1
+
+    run(tmp_path, body)
+
+
+def test_a_closed_tab_s_booted_claude_is_ended_at_once(tmp_path):
+    async def body(rig: Rig) -> None:
+        session = booting(rig, tmp_path, -1.0)
+        await rig.runner.close("t")
+        assert session.closed == 1
+
+    run(tmp_path, body)
+
+
+def test_close_all_ends_a_booting_claude_at_once_and_once_only(tmp_path):
+    async def body(rig: Rig) -> None:
+        waiting = booting(rig, tmp_path, 0.05)
+        await rig.runner.close("t")
+        open_one = booting(rig, tmp_path, 60.0)
+        await rig.runner.close_all()
+        assert (waiting.closed, open_one.closed) == (1, 1)
+        assert rig.runner.live == {}
+        await asyncio.sleep(0.1)
+        assert waiting.closed == 1
+
+    run(tmp_path, body)
+
+
+def test_a_claude_start_boots_until_shortly_after_its_first_report(tmp_path, monkeypatch):
+    monkeypatch.setattr("agent_terminal.runner.BOOTED_AFTER_LAUNCH_SECONDS", 30.0)
+    monkeypatch.setattr("agent_terminal.runner.BOOTED_AFTER_REPORT_SECONDS", 12.0)
+
+    async def body(rig: Rig) -> None:
+        tab = make_tab(tmp_path)
+        live = rig.runner.add(tab)
+        before = time.monotonic()
+        await rig.runner.start(tab, (24, 80))
+        assert live.booting_until is not None
+        assert before + 30.0 <= live.booting_until <= time.monotonic() + 30.0
+        rig.runner.receive(live, "\x1b]7501;state=idle\x1b\\")
+        await asyncio.sleep(0.01)
+        assert live.booting_until <= time.monotonic() + 12.0
+
+    run(tmp_path, body)
+
+
+def test_codex_and_the_trust_screen_s_claude_are_never_waited_for(tmp_path):
+    async def body(rig: Rig) -> None:
+        codex = make_tab(tmp_path, agent="codex")
+        live = rig.runner.add(codex)
+        await rig.runner.start(codex, (24, 80))
+        assert live.booting_until is None
+        tab = make_tab(tmp_path)
+        asking = rig.runner.add(tab)
+        launch = agents.claude_trust_launch(tab, rig.runner._settings)
+        await rig.runner._run(asking, launch)
+        assert asking.booting_until is None
 
     run(tmp_path, body)
 

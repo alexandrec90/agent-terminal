@@ -20,9 +20,7 @@ def line(screen: str, day: str = "2026-12-17") -> str:
 
 
 def values(*lines: str) -> dict[str, int]:
-    return {
-        name: int(value) for name, value in (r.split(" = ") for r in check.report(lines, NOW))
-    }
+    return {name: int(value) for name, value in (r.split(" = ") for r in check.report(lines, NOW))}
 
 
 def test_each_start_is_counted_and_classic_ones_apart():

@@ -1015,6 +1015,35 @@ async def test_an_adopted_process_is_redrawn_at_the_window_size(rig, monkeypatch
 
 
 @run
+async def test_a_page_that_comes_back_has_every_running_tab_redrawn(rig, monkeypatch):
+    monkeypatch.setattr("agent_terminal.runner.REDRAW_GAP_SECONDS", 0)
+    path = str(rig.settings.projects_root / "repo")
+    tabs = [
+        make_saved_tab(path, id="a", session_id="s1"),
+        make_saved_tab(path, id="b", session_id="s2", asleep=True),
+    ]
+    save_snapshot(rig.settings.state_file, Snapshot(tabs=tabs, active_id="a"))
+    await rig.hello()
+    rig.messages.clear()
+    await rig.manager.handle({"type": "hello", "rows": 40, "cols": 120})
+    await asyncio.sleep(0.01)
+    assert len(rig.tabs()) == 2
+    # At the size the page has now; the sleeping tab has no process, and is left asleep.
+    assert [process.sizes for process in rig.processes] == [[(40, 119), (40, 120)]]
+    assert rig.tabs()[1]["status"] == "asleep"
+
+
+@run
+async def test_how_long_start_took_is_logged_for_a_groups_session(rig, caplog):
+    await rig.hello()
+    with caplog.at_level(logging.INFO):
+        await rig.create(start_wait_ms=3)
+        await rig.create()
+    said = [m for m in caplog.messages if m.startswith("new session from a group")]
+    assert said == ["new session from a group: Start was ready after 3 ms"]
+
+
+@run
 async def test_detach_saves_and_leaves_the_processes_running(rig):
     path = str(rig.settings.projects_root / "repo")
     save_snapshot(rig.settings.state_file, Snapshot(tabs=[make_saved_tab(path, id="a")]))

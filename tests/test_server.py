@@ -288,6 +288,33 @@ def test_another_origin_is_refused_even_with_the_token(backend):
     asyncio.run(body())
 
 
+def test_a_page_that_reconnects_hears_what_it_missed(backend):
+    """The PC sleeping closes the page's socket while the app runs on."""
+
+    async def body():
+        async with aiohttp.ClientSession() as session:
+
+            async def connect():
+                return await session.ws_connect(
+                    socket_url(backend), headers={"Origin": origin_of(backend)}
+                )
+
+            first = await connect()
+            await first.send_str(json.dumps({"type": "hello", "rows": 24, "cols": 80}))
+            assert (await first.receive_json(timeout=5))["type"] == "projects"
+            await first.close()
+            missed = {"type": "output", "id": "t", "data": "said meanwhile"}
+            backend._loop.call_soon_threadsafe(backend._outbox.put_nowait, missed)
+
+            async with await connect() as second:
+                received = await second.receive_json(timeout=5)
+                while received["type"] != "output":
+                    received = await second.receive_json(timeout=5)
+        assert received == missed
+
+    asyncio.run(body())
+
+
 def test_a_page_says_hello_and_hears_the_projects(backend):
     async def body():
         async with aiohttp.ClientSession() as session:

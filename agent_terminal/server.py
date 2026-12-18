@@ -22,6 +22,7 @@ from agent_terminal.desktop import Desktop
 from agent_terminal.errors import ErrorLog
 from agent_terminal.host_client import HostSessions
 from agent_terminal.manager import TabManager
+from agent_terminal.page_link import PageLink
 from agent_terminal.productivity import Productivity
 from agent_terminal.usage import Usage
 from agent_terminal.relaunch import launch_relaunch
@@ -137,7 +138,7 @@ class Backend:
             desktop=desktop or Desktop(),
             handlers=handlers,
         )
-        self._socket: web.WebSocketResponse | None = None
+        self._page = PageLink()
         self._runner: web.AppRunner | None = None
         self._pump_task: asyncio.Task[None] | None = None
         self._slow_tasks: set[asyncio.Task[None]] = set()
@@ -172,6 +173,8 @@ class Backend:
     def stop(self) -> None:
         """Save the tabs and end every process, or, for a restart that keeps them, leave
         them running in the session host."""
+        # Tells a page lost to this close from one lost in use: `checks/page_link.py`.
+        log.info("app closing")
         future = asyncio.run_coroutine_threadsafe(self._shutdown(), self._loop)
         try:
             future.result(timeout=SHUTDOWN_TIMEOUT_SECONDS)
@@ -222,16 +225,9 @@ class Backend:
         return web.FileResponse(self._web_root / "index.html")
 
     async def _pump(self) -> None:
-        """Send queued messages, one at a time, to the page connected now."""
+        """Send queued messages, one at a time, to the page."""
         while True:
-            message = await self._outbox.get()
-            socket = self._socket
-            if socket is None or socket.closed:
-                continue
-            try:
-                await socket.send_str(json.dumps(message))
-            except ConnectionError as exc:
-                log.info("page went away mid-send: %s", exc)
+            await self._page.send(json.dumps(await self._outbox.get()))
 
     async def _websocket(self, request: web.Request) -> web.WebSocketResponse:
         supplied = request.query.get("token", "")
@@ -239,10 +235,13 @@ class Backend:
             raise web.HTTPForbidden()
         socket = web.WebSocketResponse(max_msg_size=16 * 1024 * 1024)
         await socket.prepare(request)
-        self._socket = socket
-        async for message in socket:
-            if message.type == WSMsgType.TEXT:
-                await self._receive(json.loads(message.data))
+        self._page.attach(socket)
+        try:
+            async for message in socket:
+                if message.type == WSMsgType.TEXT:
+                    await self._receive(json.loads(message.data))
+        finally:
+            self._page.detach(socket)
         return socket
 
     async def _receive(self, message: dict[str, Any]) -> None:

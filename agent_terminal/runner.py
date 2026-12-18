@@ -21,6 +21,7 @@ from agent_terminal.codex_sessions import CodexSessionFinder
 from agent_terminal.local_models import ModelsHealth
 from agent_terminal.pty_session import SpawnError
 from agent_terminal.quiet import QuietWatch
+from agent_terminal.runner_local import QuietReader, wait_for_models
 from agent_terminal.sessions import Session, SessionSource, Survivor
 from agent_terminal.settings import Settings
 from agent_terminal.store import Tab
@@ -125,6 +126,31 @@ def judge_screen(live: LiveTab, state: str) -> None:
     log.info("claude tab %s came up on the %s screen", live.tab.id, screen)
 
 
+def _settle(live: LiveTab, before: tuple[object, ...]) -> bool:
+    """Whether the tab changed since `before` (`_seen`), dating the change."""
+    changed = before != _seen(live)
+    # Only once the user has typed here: a restored session settling, or Codex saying
+    # `working` on every start, is the app's doing and not news.
+    if changed and live.user_engaged:
+        live.tab.updated_at = time.time()
+    return changed
+
+
+def first_launch(settings: Settings, live: LiveTab, prompt: str | None = None) -> agents.Launch:
+    """The tab's start, or the step before it. `claude -w` in a folder not yet trusted
+    exits instead of asking, so Claude runs plain to ask and `TabRunner._reopen` follows."""
+    tab = live.tab
+    launch = agents.launch_for(tab, settings, prompt)
+    asks = agents.trust_agent(tab.agent, tab.local_client)
+    if launch.resumes or trust.is_trusted(settings, asks, Path(launch.cwd)):
+        return launch
+    live.awaiting_trust = True
+    if agents.speaks_claude(tab) and launch.makes_worktree:
+        live.worktree_after_trust = True
+        return agents.claude_trust_launch(tab, settings)
+    return launch
+
+
 def to_loop(loop: asyncio.AbstractEventLoop, callback: Callable[..., None], *args: Any) -> None:
     """Hop to the event loop, which may already have stopped during shutdown."""
     try:
@@ -142,6 +168,13 @@ class RunnerEvents:
     clean_exit: Callable[[str], None]
     # A tab's terminal starts over: a new process, so the old screen means nothing.
     reset: Callable[[str], None]
+
+
+def _keep(live: LiveTab, events: RunnerEvents) -> None:
+    """Keep a changed tab's state with its process too, for a window that comes back
+    without a goodbye, and tell the manager."""
+    live.session.remember(state_of(live))
+    events.changed()
 
 
 class ClaudeTreeFinder:
@@ -194,11 +227,18 @@ class TabRunner:
         self.live: dict[str, LiveTab] = {}
         self.trees = ClaudeTreeFinder(settings.claude_home, loop, events.changed)
         self._finder = CodexSessionFinder(
-            settings.codex_home, loop, self._claimed_sessions, events.changed
+            settings.codex_home,
+            loop,
+            lambda: {live.tab.session_id for live in self.live.values() if live.tab.session_id},
+            events.changed,
+        )
+        self.quiet = QuietReader(
+            settings, loop, self.is_open, self._take, lambda live: _keep(live, self._events)
         )
 
-    def _claimed_sessions(self) -> set[str]:
-        return {live.tab.session_id for live in self.live.values() if live.tab.session_id}
+    def is_open(self, live: LiveTab) -> bool:
+        """Whether `live` is still the tab's process: not closed, nor replaced."""
+        return self.live.get(live.tab.id) is live
 
     def add(self, tab: Tab) -> LiveTab:
         """Prepare a tab, so it can be shown before its process is up, or with none: one
@@ -239,7 +279,7 @@ class TabRunner:
         live = LiveTab(tab=tab, session=session)
         holder.append(live)
         restore_state(live, survivor.state)
-        self._watch_quiet(live)
+        self.quiet.watch(live)
         for payload in live.scanner.feed(survivor.unread):
             self._apply(live, payload)
         self.live[tab.id] = live
@@ -269,58 +309,16 @@ class TabRunner:
         if live is None:
             return
         live.size = size
-        if tab.agent == agents.LOCAL and not await self._models_ready(live):
+        if tab.agent == agents.LOCAL and not await wait_for_models(
+            live, self._settings, self._models, self._events, self.is_open
+        ):
             return
-        launch = await self._loop.run_in_executor(None, self._first_launch, live, prompt)
+        launch = await self._loop.run_in_executor(None, first_launch, self._settings, live, prompt)
         if live.awaiting_trust:
             # The page drew the tab before this was known, and nothing else is bound to
             # tell it: the PR board's scan, which usually did, emits only what changed.
             self._events.changed()
         await self._run(live, launch)
-
-    async def _models_ready(self, live: LiveTab) -> bool:
-        """Wait, saying so in the tab, until a local tab's models answer. False if the tab
-        was closed meanwhile. Started regardless, a tool would sit on a request the router
-        cannot place, with nothing on screen to say why."""
-        tab = live.tab
-        said = ""
-        while True:
-            health = await self._loop.run_in_executor(None, self._models, self._settings)
-            if self.live.get(tab.id) is not live:
-                return False
-            if health.ok:
-                live.backend = health.backend
-                live.status = attention.STARTING
-                line = local_models.serving_text(health, self._settings.local_endpoint)
-                if line:
-                    self._events.output(tab.id, line)
-                self._events.changed()
-                return True
-            text = local_models.down_text(health, self._settings.local_retry_seconds)
-            if text != said:
-                log.warning("local tab %s: models unavailable: %s", tab.id, health.problem)
-                self._events.output(tab.id, text)
-                said = text
-            if live.status != attention.NO_MODELS:
-                live.status = attention.NO_MODELS
-                self._events.changed()
-            await asyncio.sleep(self._settings.local_retry_seconds)
-            if self.live.get(tab.id) is not live:
-                return False
-
-    def _first_launch(self, live: LiveTab, prompt: str | None = None) -> agents.Launch:
-        """The tab's start, or the step before it. `claude -w` in a folder not yet trusted
-        exits instead of asking, so Claude runs plain to ask and `_reopen` follows."""
-        tab = live.tab
-        launch = agents.launch_for(tab, self._settings, prompt)
-        asks = agents.trust_agent(tab.agent, tab.local_client)
-        if launch.resumes or trust.is_trusted(self._settings, asks, Path(launch.cwd)):
-            return launch
-        live.awaiting_trust = True
-        if agents.speaks_claude(tab) and launch.makes_worktree:
-            live.worktree_after_trust = True
-            return agents.claude_trust_launch(tab, self._settings)
-        return launch
 
     async def _run(self, live: LiveTab, launch: agents.Launch) -> None:
         tab = live.tab
@@ -330,7 +328,7 @@ class TabRunner:
         if agents.speaks_claude(tab) and launch.env != agents.CLASSIC_RENDERER:
             # Before the start: its output can reach the loop while this awaits it.
             live.screen = ScreenWatch()
-        self._watch_quiet(live)
+        self.quiet.watch(live)
         start = live.session.start
         try:
             await self._loop.run_in_executor(None, start, argv, launch.cwd, env, live.size)
@@ -349,7 +347,7 @@ class TabRunner:
         fresh.size = live.size
         fresh.backend = live.backend
         await self._loop.run_in_executor(None, live.session.close)
-        if self.live.get(tab.id) is not fresh:
+        if not self.is_open(fresh):
             return  # closed during the swap
         self._events.reset(tab.id)
         launch = await self._loop.run_in_executor(None, agents.launch_for, tab, self._settings)
@@ -370,8 +368,7 @@ class TabRunner:
         """End a tab's process, if it has one."""
         live = self.live.pop(tab_id, None)
         if live is not None:
-            if live.quiet_timer is not None:
-                live.quiet_timer.cancel()
+            self.quiet.stop(live)
             await self._loop.run_in_executor(None, live.session.close)
 
     async def close_all(self) -> None:
@@ -391,49 +388,21 @@ class TabRunner:
         to_loop(self._loop, self._deliver, live, text, payloads)
 
     def _deliver(self, live: LiveTab, text: str, payloads: list[str]) -> None:
-        if self.live.get(live.tab.id) is not live:
+        if not self.is_open(live):
             return
         if live.screen is not None:
             live.screen.feed(text)
         self._events.output(live.tab.id, text)
         changed = any([self._apply(live, payload) for payload in payloads])
-        if live.quiet is not None:
-            changed = self._quiet_output(live) or changed
+        changed = self.quiet.output(live) or changed
         if changed:
-            # Kept with the process too, for a window that comes back without a goodbye.
-            live.session.remember(state_of(live))
-            self._events.changed()
-
-    def _watch_quiet(self, live: LiveTab) -> None:
-        """Read a tool that reports no state from its output (`quiet.py`). A shell left
-        when it returned is not read: its output means nothing."""
-        silent = not agents.reports_status(live.tab) and live.status != attention.SHELL
-        live.quiet = QuietWatch(self._settings.local_quiet_seconds) if silent else None
-
-    def _quiet_output(self, live: LiveTab) -> bool:
-        """Take output from a quiet-watched tool, and look again once it has gone quiet."""
-        if live.quiet is None:
-            return False
-        state = live.quiet.on_output(time.monotonic())
-        if live.quiet_timer is not None:
-            live.quiet_timer.cancel()
-        live.quiet_timer = self._loop.call_later(live.quiet.quiet_seconds, self._quiet_check, live)
-        return state is not None and self._take(live, state)
-
-    def _quiet_check(self, live: LiveTab) -> None:
-        live.quiet_timer = None
-        if self.live.get(live.tab.id) is not live or live.quiet is None:
-            return
-        state = live.quiet.check(time.monotonic())
-        if state is not None and self._take(live, state):
-            live.session.remember(state_of(live))
-            self._events.changed()
+            _keep(live, self._events)
 
     def _take(self, live: LiveTab, state: str) -> bool:
         """Apply one state read from a quiet-watched tool, returning True if it changed."""
         before = _seen(live)
         self._take_state(live, state)
-        return self._settle(live, before)
+        return _settle(live, before)
 
     def _apply(self, live: LiveTab, payload: str) -> bool:
         """Take one OSC payload, returning True if the tab changed."""
@@ -446,7 +415,7 @@ class TabRunner:
         title = attention.parse_title(payload)
         if title is not None:
             tab.title = attention.clean_title(title, tab.project) or tab.title
-        return self._settle(live, before)
+        return _settle(live, before)
 
     def _take_state(self, live: LiveTab, state: str) -> None:
         tab = live.tab
@@ -459,24 +428,13 @@ class TabRunner:
         if state == "clear" and live.quiet is not None:
             # The tool has gone and the shell is back.
             live.quiet = None
-            if live.quiet_timer is not None:
-                live.quiet_timer.cancel()
-                live.quiet_timer = None
+            self.quiet.stop(live)
         if live.awaiting_trust:
             self._past_trust(live, state)
         if tab.agent == agents.CODEX and not tab.session_id:
             self._finder.look_for(tab, live.started_at)
         if agents.speaks_claude(tab) and tab.worktree and not tab.cwd:
             self.trees.look_for(tab)
-
-    @staticmethod
-    def _settle(live: LiveTab, before: tuple[object, ...]) -> bool:
-        changed = before != _seen(live)
-        # Only once the user has typed here: a restored session settling, or Codex saying
-        # `working` on every start, is the app's doing and not news.
-        if changed and live.user_engaged:
-            live.tab.updated_at = time.time()
-        return changed
 
     def _past_trust(self, live: LiveTab, state: str) -> None:
         """The first state after the trust screen answers it: `clear` if it was declined,
@@ -502,7 +460,7 @@ class TabRunner:
         """A shell the user `exit`ed takes its tab with it, as in Windows Terminal. A
         failure stays open, so whatever it printed can still be read."""
         tab_id = live.tab.id
-        if self.live.get(tab_id) is not live:
+        if not self.is_open(live):
             return
         if code == 0:
             self._events.clean_exit(tab_id)

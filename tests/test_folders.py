@@ -6,8 +6,10 @@ import pytest
 
 from agent_terminal.folders import (
     can_cut_worktree,
+    client_for,
     describe_folder,
     display_name,
+    is_trusted,
     resolve_folder,
 )
 from agent_terminal.settings import Settings
@@ -71,6 +73,26 @@ class TestCanCutWorktree:
 
     def test_a_plain_folder(self, tmp_path):
         assert not can_cut_worktree(tmp_path)
+
+
+class TestClientFor:
+    def test_only_a_local_tab_has_a_client(self, settings):
+        settings.local_client = "aider"
+        assert client_for(settings, "local") == "aider"
+        assert client_for(settings, "claude") is None
+        assert client_for(settings, "codex") is None
+
+
+class TestIsTrusted:
+    def test_claude_reads_its_own_record(self, settings, tmp_path):
+        assert is_trusted(settings, "claude", tmp_path) is False
+        entries = {tmp_path.as_posix(): {"hasTrustDialogAccepted": True}}
+        settings.claude_config_file.write_text(json.dumps({"projects": entries}), encoding="utf-8")
+        assert is_trusted(settings, "claude", tmp_path) is True
+
+    def test_a_local_tool_that_never_asks_is_trusted(self, settings, tmp_path):
+        settings.local_client = "opencode"
+        assert is_trusted(settings, "local", tmp_path) is True
 
 
 class TestDescribeFolder:

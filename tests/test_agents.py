@@ -17,6 +17,8 @@ def settings(tmp_path: Path) -> Settings:
         data_dir=tmp_path / "data",
         claude_home=tmp_path / "claude",
         codex_home=tmp_path / "codex",
+        # Never the machine's own: offline-ai installs its configs there on a real PC.
+        local_clients_dir=tmp_path / "no-clients",
     )
 
 
@@ -407,6 +409,42 @@ class TestLocalLaunch:
         tab = local_tab(tmp_path, '"C:/Program Files/My Tool/tool.exe" --model chat')
         launch = agents.launch_for(tab, settings)
         assert launch.argv == ["C:/Program Files/My Tool/tool.exe", "--model", "chat"]
+
+
+class TestClaudeCommand:
+    def test_a_claude_tab_runs_claude_bare(self, tmp_path, settings):
+        tab = make_tab(tmp_path, CLAUDE)
+        assert agents.claude_command(tab, settings) == [settings.claude_command]
+
+    def test_a_local_tab_adds_offline_ai_s_profile(self, tmp_path, settings, clients):
+        profile = clients / agents.CLAUDE_PROFILE
+        argv = agents.claude_command(local_tab(tmp_path), settings)
+        assert argv == [settings.claude_command, "--settings", str(profile)]
+
+
+class TestLocalLaunchByClient:
+    def test_no_client_named_is_claude_code_on_the_profile(self, tmp_path, settings, clients):
+        launch = agents.local_launch(local_tab(tmp_path, None), settings, "go on")
+        profile = str(clients / agents.CLAUDE_PROFILE)
+        assert launch.argv[:3] == [settings.claude_command, "--settings", profile]
+        assert "--session-id" in launch.argv
+
+    def test_opencode_without_its_config_gets_no_env(self, tmp_path, settings, clients):
+        tab = local_tab(tmp_path, "opencode")
+        launch = agents.local_launch(tab, settings)
+        assert launch == agents.Launch(tab.project_path, [settings.opencode_command], env={})
+
+    def test_aider_with_its_configs_is_handed_both(self, tmp_path, settings, clients):
+        config = put(clients / agents.AIDER_CONFIG)
+        metadata = put(clients / agents.AIDER_METADATA)
+        launch = agents.local_launch(local_tab(tmp_path, "aider"), settings)
+        assert launch.argv == [
+            settings.aider_command,
+            "--config",
+            str(config),
+            "--model-metadata-file",
+            str(metadata),
+        ]
 
 
 class TestCommandLine:

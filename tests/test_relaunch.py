@@ -1,23 +1,131 @@
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agent_terminal import relaunch as module
 from agent_terminal.instance import acquire_instance_lock
 from agent_terminal.relaunch import (
+    MACHINE_ENVIRONMENT,
+    USER_ENVIRONMENT,
     UpdateResult,
     apply_update,
+    fresh_path,
     head_commit,
     launch_relaunch,
     main,
     parse_args,
+    registry_path,
     relaunch_argv,
     update_detail,
     update_steps,
     wait_for_exit,
 )
 from agent_terminal.settings import Settings
+
+
+@pytest.fixture(autouse=True)
+def no_registry(monkeypatch):
+    """`main` reads the real registry on Windows: no test may change this run's PATH."""
+    monkeypatch.setattr(module, "fresh_path", lambda: None)
+
+
+class FakeKey:
+    def __init__(self, value: str | None) -> None:
+        self.value = value
+
+    def __enter__(self) -> "FakeKey":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+
+class FakeWinreg:
+    """`winreg` over a dict of `(root, key)` to the key's `Path` value."""
+
+    HKEY_LOCAL_MACHINE = "HKLM"
+    HKEY_CURRENT_USER = "HKCU"
+
+    def __init__(self, paths: dict[tuple[str, str], str | None]) -> None:
+        self.paths = paths
+
+    def OpenKey(self, root: str, key: str) -> FakeKey:  # noqa: N802 - winreg's own name
+        if (root, key) not in self.paths:
+            raise FileNotFoundError(key)
+        return FakeKey(self.paths[(root, key)])
+
+    def QueryValueEx(self, key: FakeKey, name: str) -> tuple[str, int]:  # noqa: N802 - winreg's own name
+        if key.value is None:
+            raise FileNotFoundError(name)
+        return key.value, 2
+
+    def ExpandEnvironmentStrings(self, value: str) -> str:  # noqa: N802 - winreg's own name
+        return value.replace("%SystemRoot%", r"C:\Windows")
+
+
+def test_registry_path_is_the_machines_then_the_users_expanded():
+    winreg = FakeWinreg(
+        {
+            ("HKLM", MACHINE_ENVIRONMENT): r"%SystemRoot%\system32;C:\Program Files\Git\cmd;",
+            ("HKCU", USER_ENVIRONMENT): r"C:\Users\me\.local\bin",
+        }
+    )
+    assert registry_path(winreg) == (
+        r"C:\Windows\system32;C:\Program Files\Git\cmd;C:\Users\me\.local\bin"
+    )
+
+
+def test_registry_path_keeps_whichever_half_it_can_read():
+    winreg = FakeWinreg(
+        {("HKLM", MACHINE_ENVIRONMENT): r"C:\Windows", ("HKCU", USER_ENVIRONMENT): None}
+    )
+    assert registry_path(winreg) == r"C:\Windows"
+
+
+def test_registry_path_with_nothing_readable_is_none():
+    assert registry_path(FakeWinreg({})) is None
+
+
+def test_fresh_path_off_windows_is_none(monkeypatch):
+    def no_winreg(name: str) -> Any:
+        raise ImportError(name)
+
+    monkeypatch.setattr(module.importlib, "import_module", no_winreg)
+    assert fresh_path() is None
+
+
+def test_fresh_path_reads_winreg(monkeypatch):
+    winreg = FakeWinreg({("HKLM", MACHINE_ENVIRONMENT): r"C:\Windows"})
+    monkeypatch.setattr(module.importlib, "import_module", lambda _name: winreg)
+    assert fresh_path() == r"C:\Windows"
+
+
+def test_main_hands_the_registrys_path_to_the_app(tmp_path, monkeypatch):
+    # The old window's PATH had a broken entry; the registry's has since been fixed.
+    monkeypatch.setenv("AGENT_TERMINAL_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PATH", 'C:\\Program Files\\WireGuard";C:\\Program Files\\Git\\cmd')
+    monkeypatch.setattr(module, "fresh_path", lambda: r"C:\Program Files\Git\cmd")
+    seen: list[str] = []
+    monkeypatch.setattr(
+        module, "spawn_detached", lambda _argv, _cwd: seen.append(os.environ["PATH"]) or 1
+    )
+    assert main(["--checkout", str(tmp_path)]) == 0
+    assert seen == [r"C:\Program Files\Git\cmd"]
+
+
+def test_main_keeps_its_path_when_the_registry_says_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_TERMINAL_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PATH", "/usr/bin")
+    seen: list[str] = []
+    monkeypatch.setattr(
+        module, "spawn_detached", lambda _argv, _cwd: seen.append(os.environ["PATH"]) or 1
+    )
+    assert main(["--checkout", str(tmp_path)]) == 0
+    assert seen == ["/usr/bin"]
 
 
 class Steps:

@@ -6,13 +6,19 @@ just before it closes its window. It holds nothing of the app's open, so `git pu
 `Settings.update_result_file` for the next window to show, and everything git and uv said
 to `Settings.update_log_file`, on failure too. The app is started again either way: a
 failed update leaves the checkout as it was, which still runs.
+
+A detached child inherits the old app's environment, and through it the PATH of the day
+the window was first opened. So the helper reads PATH from the registry, as Windows gives
+it to a freshly started program: a PATH fixed since then reaches git, uv and the app.
 """
 
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import logging
+import os
 import shutil
 import subprocess
 import sys
@@ -20,7 +26,7 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
 from agent_terminal.detached import spawn_detached
 from agent_terminal.instance import acquire_instance_lock
@@ -32,8 +38,10 @@ EXIT_WAIT_SECONDS = 60.0
 POLL_SECONDS = 0.2
 STEP_TIMEOUT_SECONDS = 600
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+MACHINE_ENVIRONMENT = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+USER_ENVIRONMENT = "Environment"
 
-Run = Callable[..., subprocess.CompletedProcess[str]]
+Run =Callable[..., subprocess.CompletedProcess[str]]
 
 
 @dataclass(frozen=True)
@@ -63,6 +71,33 @@ def wait_for_exit(
         sleep(POLL_SECONDS)
         waited += POLL_SECONDS
     return False
+
+
+def registry_path(winreg: Any) -> str | None:
+    """PATH as Windows builds it for a new program: the machine's, then the user's, each
+    expanded. None when neither can be read."""
+    parts = []
+    for root, key in (
+        (winreg.HKEY_LOCAL_MACHINE, MACHINE_ENVIRONMENT),
+        (winreg.HKEY_CURRENT_USER, USER_ENVIRONMENT),
+    ):
+        try:
+            with winreg.OpenKey(root, key) as opened:
+                value, _kind = winreg.QueryValueEx(opened, "Path")
+        except OSError:
+            continue
+        if value:
+            parts.append(winreg.ExpandEnvironmentStrings(str(value)).strip(";"))
+    return ";".join(parts) or None
+
+
+def fresh_path() -> str | None:
+    """The registry's PATH, or None off Windows."""
+    try:
+        winreg = importlib.import_module("winreg")
+    except ImportError:
+        return None
+    return registry_path(winreg)
 
 
 def update_steps(branch: str, uv: str | None) -> list[list[str]]:
@@ -170,6 +205,9 @@ def main(argv: list[str] | None = None) -> int:
     if not wait_for_exit(settings.lock_file):
         log.error("the app did not exit in %.0fs; not starting another", EXIT_WAIT_SECONDS)
         return 1
+    path = fresh_path()
+    if path:
+        os.environ["PATH"] = path
     if args.update:
         before = head_commit(args.checkout)
         result = apply_update(args.checkout, settings.update_branch, settings.update_log_file)

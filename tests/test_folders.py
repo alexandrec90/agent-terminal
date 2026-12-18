@@ -81,7 +81,9 @@ class TestDescribeFolder:
         assert facts["name"] == tmp_path.name
         assert facts["is_git"] is False
         assert facts["has_commits"] is False
-        assert facts["trusted"] == {"claude": False, "codex": False}
+        # The default local tool is Claude Code on offline-ai's profile, so it asks too.
+        assert facts["trusted"] == {"claude": False, "codex": False, "local": False}
+        assert facts["worktree_agents"] == ["claude", "codex", "local"]
 
     def test_a_repository(self, settings, tmp_path):
         commit(tmp_path)
@@ -99,7 +101,17 @@ class TestDescribeFolder:
         assert describe_folder(settings, str(tmp_path))["trusted"] == {
             "claude": True,
             "codex": False,
+            "local": True,
         }
+
+    @pytest.mark.parametrize("client", ["opencode", "aider", "my-tool --x"])
+    def test_a_local_tool_but_claude_code_neither_asks_nor_cuts_a_worktree(
+        self, settings, tmp_path, client
+    ):
+        settings.local_client = client
+        facts = describe_folder(settings, str(tmp_path))
+        assert facts["trusted"]["local"] is True
+        assert facts["worktree_agents"] == ["claude", "codex"]
 
     def test_a_repository_under_a_trusted_folder_is_not_trusted_by_claude(self, settings, tmp_path):
         repository = tmp_path / "repo"

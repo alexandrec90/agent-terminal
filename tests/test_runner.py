@@ -1,9 +1,20 @@
 import asyncio
+import base64
 import json
 from pathlib import Path
 from typing import Any
 
-from agent_terminal.attention import BLOCKED, EXITED, IDLE, NEEDS_INPUT, WORKING
+from agent_terminal.attention import (
+    BLOCKED,
+    EXITED,
+    FINISHED,
+    IDLE,
+    NEEDS_INPUT,
+    NO_MODELS,
+    SHELL,
+    WORKING,
+)
+from agent_terminal.local_models import ModelsHealth
 from agent_terminal.pty_session import PtyProcess, SpawnError
 from agent_terminal.runner import (
     ClaudeTreeFinder,
@@ -596,6 +607,221 @@ async def settle(condition) -> None:
         if condition():
             return
         await asyncio.sleep(0.01)
+
+
+class Models:
+    """Stands in for the router: answers from `answers` in turn, the last one for good."""
+
+    def __init__(self, *answers: ModelsHealth) -> None:
+        self.answers = list(answers)
+        self.asked = 0
+
+    def __call__(self, _settings: Settings) -> ModelsHealth:
+        self.asked += 1
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+
+DOWN = ModelsHealth(False, problem="Every 'chat' backend is down.", tried=("main: off",))
+UP = ModelsHealth(True, backend="main")
+
+
+def local_rig(rig: Rig, models: Models) -> list[tuple[Any, ...]]:
+    """Point the rig at stand-in models, and record each start's arguments."""
+    spawned: list[tuple[Any, ...]] = []
+
+    def spawn(*args: Any) -> PtyProcess:
+        spawned.append(args)
+        return rig.process
+
+    rig.runner._models = models
+    rig.runner._sessions = LocalSessions(spawn)
+    rig.runner._settings.local_retry_seconds = 0.01
+    rig.runner._settings.local_clients_dir = Path("C:/clients")
+    return spawned
+
+
+def command_of(spawned: tuple[Any, ...]) -> str:
+    return base64.b64decode(spawned[0][-1]).decode("utf-16-le")
+
+
+def local_tab(tmp_path: Path, client: str = "claude") -> Tab:
+    tab = make_tab(tmp_path, agent="local")
+    tab.local_client = client
+    tab.session_id = "s-1" if client == "claude" else None
+    return tab
+
+
+def test_a_local_tab_starts_once_its_models_answer(tmp_path):
+    async def body(rig: Rig) -> None:
+        spawned = local_rig(rig, Models(UP))
+        live = rig.runner.add(local_tab(tmp_path))
+        await rig.runner.start(live.tab, (24, 80))
+        assert live.backend == "main"
+        assert rig.outputs[0] == ("t", "Local models: 'chat' is answered by main.\r\n")
+        assert "'claude' '--settings'" in command_of(spawned[0])
+
+    run(tmp_path, body)
+
+
+def test_a_local_tab_whose_models_are_down_says_so_and_waits(tmp_path):
+    async def body(rig: Rig) -> None:
+        models = Models(DOWN, DOWN, DOWN, UP)
+        spawned = local_rig(rig, models)
+        live = rig.runner.add(local_tab(tmp_path, "aider"))
+        statuses: list[str] = []
+        rig.runner._events = RunnerEvents(
+            lambda tab_id, text: rig.outputs.append((tab_id, text)),
+            lambda: statuses.append(live.status),
+            rig.clean.append,
+            rig.resets.append,
+        )
+        await rig.runner.start(live.tab, (24, 80))
+        said = [text for _, text in rig.outputs if "unavailable" in text]
+        # Said once, not at every ask.
+        assert len(said) == 1
+        assert "Every 'chat' backend is down." in said[0]
+        assert "main: off" in said[0]
+        assert models.asked == 4
+        assert statuses[0] == NO_MODELS
+        assert len(spawned) == 1
+        assert "'aider'" in command_of(spawned[0])
+
+    run(tmp_path, body)
+
+
+def test_a_new_reason_for_being_down_is_said_too(tmp_path):
+    async def body(rig: Rig) -> None:
+        no_router = ModelsHealth(False, problem="The model router is not answering.")
+        local_rig(rig, Models(no_router, DOWN, UP))
+        live = rig.runner.add(local_tab(tmp_path))
+        await rig.runner.start(live.tab, (24, 80))
+        said = [text for _, text in rig.outputs if "unavailable" in text]
+        assert len(said) == 2
+
+    run(tmp_path, body)
+
+
+def test_a_local_tab_closed_while_waiting_never_starts(tmp_path):
+    async def body(rig: Rig) -> None:
+        spawned = local_rig(rig, Models(DOWN))
+        live = rig.runner.add(local_tab(tmp_path))
+        starting = asyncio.create_task(rig.runner.start(live.tab, (24, 80)))
+        await settle(lambda: live.status == NO_MODELS)
+        await rig.runner.close("t")
+        await asyncio.wait_for(starting, 1)
+        assert spawned == []
+
+    run(tmp_path, body)
+
+
+def test_other_tabs_never_ask_the_router(tmp_path):
+    async def body(rig: Rig) -> None:
+        models = Models(DOWN)
+        local_rig(rig, models)
+        live = rig.runner.add(make_tab(tmp_path))
+        await rig.runner.start(live.tab, (24, 80))
+        assert models.asked == 0
+
+    run(tmp_path, body)
+
+
+def test_a_local_tool_that_never_asks_is_not_held_for_trust(tmp_path):
+    async def body(rig: Rig) -> None:
+        local_rig(rig, Models(UP))
+        quiet = rig.runner.add(local_tab(tmp_path, "opencode"))
+        await rig.runner.start(quiet.tab, (24, 80))
+        assert not quiet.awaiting_trust
+
+    run(tmp_path, body)
+
+
+def test_claude_code_on_the_profile_asks_for_trust_as_claude_does(tmp_path):
+    async def body(rig: Rig) -> None:
+        local_rig(rig, Models(UP))
+        tab = local_tab(tmp_path)
+        tab.worktree = True
+        live = rig.runner.add(tab)
+        launch = rig.runner._first_launch(live)
+        assert live.awaiting_trust and live.worktree_after_trust
+        assert launch.argv == ["claude", "--settings", str(Path("C:/clients/claude-code/settings.json"))]
+
+    run(tmp_path, body)
+
+
+def test_a_quiet_tool_is_read_from_its_output(tmp_path):
+    async def body(rig: Rig) -> None:
+        local_rig(rig, Models(UP))
+        rig.runner._settings.local_quiet_seconds = 0.05
+        live = rig.runner.add(local_tab(tmp_path, "opencode"))
+        rig.runner._watch_quiet(live)
+        rig.runner.receive(live, "> ")
+        await settle(lambda: live.status == IDLE)
+        assert live.status == IDLE
+        rig.runner.input("t", "fix it\r")
+        rig.runner.receive(live, "thinking...")
+        await asyncio.sleep(0.01)
+        assert live.status == WORKING
+        await settle(lambda: live.status == IDLE)
+        assert live.tab.attention == FINISHED
+
+    run(tmp_path, body)
+
+
+def test_the_shell_after_a_quiet_tool_is_not_read(tmp_path):
+    async def body(rig: Rig) -> None:
+        local_rig(rig, Models(UP))
+        rig.runner._settings.local_quiet_seconds = 0.05
+        live = rig.runner.add(local_tab(tmp_path, "aider"))
+        rig.runner._watch_quiet(live)
+        rig.runner.input("t", "\r")
+        rig.runner.receive(live, "x\x1b]7501;state=clear\x1b\\")
+        await asyncio.sleep(0.01)
+        assert live.status == SHELL
+        assert live.quiet is None and live.quiet_timer is None
+        rig.runner.input("t", "dir\r")
+        rig.runner.receive(live, "listing")
+        await asyncio.sleep(0.1)
+        assert live.status == SHELL
+
+    run(tmp_path, body)
+
+
+def test_a_tool_that_reports_its_state_is_not_read_from_quiet(tmp_path):
+    async def body(rig: Rig) -> None:
+        for tab in (make_tab(tmp_path), local_tab(tmp_path)):
+            live = rig.runner.add(tab)
+            rig.runner._watch_quiet(live)
+            assert live.quiet is None
+
+    run(tmp_path, body)
+
+
+def test_an_adopted_quiet_tool_is_read_from_quiet_too(tmp_path):
+    async def body(rig: Rig) -> None:
+        rig.runner._sessions = Adopting()
+        live = rig.runner.adopt(local_tab(tmp_path, "aider"), Survivor(tab_id="t", key="k", alive=True))
+        assert live.quiet is not None
+        shell = rig.runner.adopt(
+            local_tab(tmp_path, "aider"),
+            Survivor(tab_id="t", key="k", alive=True, state={"status": SHELL}),
+        )
+        assert shell.quiet is None
+
+    run(tmp_path, body)
+
+
+def test_closing_a_quiet_tool_stops_its_check(tmp_path):
+    async def body(rig: Rig) -> None:
+        rig.runner._settings.local_quiet_seconds = 0.05
+        live = rig.runner.add(local_tab(tmp_path, "opencode"))
+        rig.runner._watch_quiet(live)
+        rig.runner.receive(live, "> ")
+        await settle(lambda: live.quiet_timer is not None)
+        timer = live.quiet_timer
+        await rig.runner.close("t")
+        assert timer is not None and timer.cancelled()
+
+    run(tmp_path, body)
 
 
 def test_find_unfound_sessions_skips_tabs_that_know_theirs(tmp_path):

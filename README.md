@@ -55,8 +55,48 @@ resumes, in a few seconds. A sleeping tab stays asleep when the app starts again
 A tab is left awake if it is working or waiting on you, holds text you have not sent, has
 a background command or subagent, or ever set itself a wake-up or a schedule. So is one
 whose session changed with `/clear` or `/resume`, as the tab would wake into the old one,
-and every Codex tab. `AGENT_TERMINAL_SLEEP_AFTER_SECONDS` changes the time; `0` turns
+and every Codex tab, and a local one on OpenCode, Aider or another command. `AGENT_TERMINAL_SLEEP_AFTER_SECONDS` changes the time; `0` turns
 it off.
+
+### Local tabs: your own models
+
+**Local** in the new-session dialog (a group's **+** included) starts a tab that codes
+against your own models through the offline-ai project's
+failover router, which every client PC runs. Its meta line reads `local` in its own
+color, with `via <backend>` once the router has said which backend answered. Which model,
+PC or cloud provider that is stays offline-ai's business: this app names none, and sends
+only the endpoint's name.
+
+| `AGENT_TERMINAL_LOCAL_CLIENT` | Runs | Resumes | Sleeps | Status |
+| --- | --- | --- | --- | --- |
+| `claude` (the default) | `claude --settings <clients>\claude-code\settings.json` | yes, as a Claude tab | yes | OSC 7501, as any Claude Code |
+| `opencode` | `opencode`, with `OPENCODE_CONFIG` at `<clients>\opencode\opencode.json` | no | no | from its output going quiet |
+| `aider` | `aider --config <clients>\aider\.aider.conf.yml` | no | no | from its output going quiet |
+| any other command line | that, as written | no | no | from its output going quiet |
+
+`<clients>` is `C:\offline-ai\clients` (`OFFLINE_AI_HOME\clients` when that is set, or
+`AGENT_TERMINAL_LOCAL_CLIENTS_DIR`); a config missing there leaves the tool to read its
+own. A tab keeps the tool it opened with if the setting changes. OpenCode and Aider
+continue only "the last session in this folder", never a named one, so two tabs in one
+project could trade conversations: they start afresh instead, and do not sleep. Neither
+makes a worktree, so the dialog offers none for them.
+
+**Before a local tab starts**, the app asks the router (`/router/status`, then a request
+through the `chat` endpoint, which the router tries on every backend in turn). If the
+router is not running, or no backend answers, the tab says which and what the router
+tried, then asks again every 15 seconds and starts the tool once one answers; its status
+reads `models down, retrying`. The router's own `up` flags are not trusted on their own:
+it reports a backend `up` once its 15-second hold-off has passed, server off or not.
+
+**Status without OSC 7501** (`agent_terminal/quiet.py`): output after you press Enter is
+`working`, and output quiet for 5 seconds after that (`AGENT_TERMINAL_LOCAL_QUIET_SECONDS`)
+is a finished turn. It cannot tell a question from an answer: Aider's `(Y)es/(N)o` and an
+OpenCode permission prompt show as finished (still flagged), not as needing input. A
+model slow to start answering, with no spinner drawn meanwhile, reads as finished early.
+
+Plain Claude tabs are untouched and still talk to Anthropic. The Claude Code transcripts a
+local tab writes are ordinary ones, so its sessions also appear under **Resume a session**,
+where reopening one starts a plain Claude tab.
 
 ### Updating without stopping the agents
 
@@ -177,6 +217,8 @@ agent_terminal/              the app
   attention.py               what a tab's output says about its agent
   agents.py                  how each agent is launched and resumed
   codex_sessions.py          finding a Codex tab's session on disk
+  local_models.py            whether offline-ai's router can answer a local tab
+  quiet.py                   a local tool's state, from its output, when it reports none
   runner.py                  a tab's process; pty_session.py is the pseudo-console
   sleeper.py                 putting idle tabs to sleep and waking them
   rest.py                    whether a session can be ended now and resumed later

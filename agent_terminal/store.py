@@ -43,6 +43,9 @@ class Tab:
     updated_at: float | None = None
     # Its agent was ended while idle, and is resumed when the tab is next shown.
     asleep: bool = False
+    # A local tab's tool, as `Settings.local_client` was when it opened: kept, so a
+    # change of setting never resumes a session in a tool that did not write it.
+    local_client: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

@@ -16,12 +16,13 @@ import { RemoteRepos } from "./remote.js";
 import { RetiredProjects } from "./retired.js";
 import { NewProject } from "./scaffold.js";
 
-const AGENT_NAMES = { claude: "Claude", codex: "Codex" };
+const AGENT_NAMES = { claude: "Claude", codex: "Codex", local: "Claude Code" };
 const TYPING_PAUSE_MS = 250;
 
 function trustNote(agent, worktree) {
   const name = AGENT_NAMES[agent];
-  if (agent === "claude") {
+  // A local tab asks only when it runs Claude Code: the backend says it trusts otherwise.
+  if (agent === "claude" || agent === "local") {
     const after = worktree ? " and the worktree starts right after" : "";
     return `First time here: ${name} will ask you to trust this folder. Choose “Yes”${after}.`;
   }
@@ -257,12 +258,22 @@ export class NewTabDialog {
     return new FormData(this.form).get("agent");
   }
 
+  // Whether the chosen kind of tab can start in a worktree: a local one on OpenCode or
+  // Aider cannot. Until the backend has answered, it is taken to; the backend checks again.
+  agentCutsWorktree() {
+    const kinds = this.folder?.worktree_agents;
+    return !kinds || kinds.includes(this.agent());
+  }
+
   noteLines(blocker) {
     if (!this.requested) return [];
     if (!this.folder) return [];
     if (!this.folder.exists) return ["That folder doesn't exist."];
     const lines = [];
     if (blocker) lines.push(blocker.note);
+    if (!this.agentCutsWorktree()) {
+      lines.push("The local tool runs in this folder itself: it makes no worktree.");
+    }
     if (!this.folder.trusted[this.agent()]) {
       lines.push(trustNote(this.agent(), this.worktree.checked));
     }
@@ -271,9 +282,9 @@ export class NewTabDialog {
   }
 
   render() {
-    const blocker = worktreeBlocker(this.folder);
+    const blocker = this.agentCutsWorktree() ? worktreeBlocker(this.folder) : null;
     const folder = this.startable();
-    const usable = takesWorktree(folder);
+    const usable = takesWorktree(folder) && this.agentCutsWorktree();
     this.worktree.disabled = !usable;
     this.worktree.checked = usable && this.wantsWorktree;
     this.worktreeLabel.classList.toggle("disabled", !usable);
@@ -298,7 +309,7 @@ export class NewTabDialog {
     const choice = {
       path: folder.path,
       agent: this.agent(),
-      worktree: takesWorktree(folder) && this.worktree.checked,
+      worktree: takesWorktree(folder) && this.agentCutsWorktree() && this.worktree.checked,
     };
     if (this.fixed) choice.start_wait_ms = Math.round(this.readyAt - this.openedAt);
     this.requests.start(choice);

@@ -183,6 +183,17 @@ def test_is_due_only_at_a_quiet_prompt(tmp_path):
     run(tmp_path, body)
 
 
+def test_a_local_tab_sleeps_only_on_claude_codes_profile(tmp_path):
+    # Claude Code resumes its session by id; OpenCode and Aider would wake to a new one.
+    async def body(rig: Rig) -> None:
+        now = time.monotonic()
+        assert is_due(rig.add("l", agent="local", local_client="claude"), now, 900)
+        for client in ("opencode", "aider", "tool --x"):
+            assert not is_due(rig.add(client, agent="local", local_client=client), now, 900)
+
+    run(tmp_path, body)
+
+
 def test_going_to_a_sleeping_tab_resumes_it_once(tmp_path):
     async def body(rig: Rig) -> None:
         tab = rig.add().tab

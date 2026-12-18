@@ -14,7 +14,16 @@ const STATUS_TEXT = {
   shell: "PowerShell",
   exited: "exited",
   asleep: "asleep",
+  "no-models": "models down, retrying",
 };
+
+// A local tab's tool, as its meta line names it; Claude Code with the profile is plain "local".
+export function localKind(tab) {
+  const client = tab.local_client;
+  if (!client || client === "claude") return "local";
+  const known = { opencode: "OpenCode", aider: "Aider" };
+  return `local ${known[client] ?? client.split(/\s+/)[0]}`;
+}
 
 const ATTENTION_TEXT = { input: "needs your input", finished: "finished" };
 
@@ -206,6 +215,7 @@ function needsInput(tab) {
 
 function tabClasses(tab, activeId) {
   const classes = ["tab", tab.status];
+  if (tab.agent === "local") classes.push("local");
   if (tab.limited_until) classes.push("limited");
   if (tab.id === activeId) classes.push("active");
   if (tab.parked) classes.push("parked");
@@ -309,8 +319,9 @@ function stateMark(name) {
   return mark;
 }
 
-function tabMeta(tab) {
-  const parts = [tab.agent];
+export function tabMeta(tab) {
+  const parts = [tab.agent === "local" ? localKind(tab) : tab.agent];
+  if (tab.agent === "local" && tab.backend) parts.push(`via ${tab.backend}`);
   if (tab.worktree) parts.push("worktree");
   const now = Date.now() / 1000;
   const word = tab.limited_until ? resetText(tab.limited_until, now) : statusWord(tab);
@@ -333,6 +344,8 @@ export function tabHint(tab, needle) {
   const lines = [tabName(tab)];
   if (tab.limited_until) lines.push(limitHint(tab));
   if (tab.status === "asleep") lines.push("Asleep to save memory: click to resume");
+  if (tab.agent === "local") lines.push("Local: your own models, through offline-ai's router");
+  if (tab.status === "no-models") lines.push("Its models are down: it starts once they answer");
   lines.push(
     needle ? "Right-click to mark for later" : "Right-click to mark for later; drag to reorder",
   );

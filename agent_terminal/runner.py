@@ -221,6 +221,40 @@ class ClaudeTreeFinder:
             self._changed()
 
 
+class LateEnds:
+    """Closed tabs whose Claude is left to finish booting, each ended once it has: ending
+    one sooner would cost the next start its fullscreen."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+        self._waiting: dict[str, tuple[LiveTab, asyncio.TimerHandle]] = {}
+
+    def defer(self, live: LiveTab) -> bool:
+        """Have a closed tab's process ended once it has booted, returning False, with
+        nothing done, for one that has booted already."""
+        wait = (live.booting_until or 0.0) - time.monotonic()
+        if wait <= 0:
+            return False
+        tab_id = live.tab.id
+        log.info("ending closed tab %s's claude in %.0f s, once it has booted", tab_id, wait)
+        timer = self._loop.call_later(wait, self._end, tab_id)
+        self._waiting[tab_id] = (live, timer)
+        return True
+
+    def _end(self, tab_id: str) -> None:
+        ending = self._waiting.pop(tab_id, None)
+        if ending is not None:
+            self._loop.run_in_executor(None, ending[0].session.close)
+
+    def take_all(self) -> list[LiveTab]:
+        """Every tab still waiting, its timer cancelled, for the caller to end now."""
+        for _, timer in self._waiting.values():
+            timer.cancel()
+        taken = [live for live, _ in self._waiting.values()]
+        self._waiting.clear()
+        return taken
+
+
 class TabRunner:
     """Starts and stops processes, and turns their output into tab state."""
 
@@ -238,8 +272,7 @@ class TabRunner:
         self._events = events
         self._models = models
         self.live: dict[str, LiveTab] = {}
-        # Closed tabs whose Claude is left to finish booting, and when it is ended.
-        self._ending_later: dict[str, tuple[LiveTab, asyncio.TimerHandle]] = {}
+        self._late = LateEnds(loop)
         self.trees = ClaudeTreeFinder(settings.claude_home, loop, events.changed)
         self._finder = CodexSessionFinder(
             settings.codex_home,
@@ -387,18 +420,8 @@ class TabRunner:
         if live is None:
             return
         self.quiet.stop(live)
-        wait = (live.booting_until or 0.0) - time.monotonic()
-        if wait > 0:
-            log.info("ending closed tab %s's claude in %.0f s, once it has booted", tab_id, wait)
-            timer = self._loop.call_later(wait, self._end_later, tab_id)
-            self._ending_later[tab_id] = (live, timer)
-            return
-        await self._loop.run_in_executor(None, live.session.close)
-
-    def _end_later(self, tab_id: str) -> None:
-        ending = self._ending_later.pop(tab_id, None)
-        if ending is not None:
-            self._loop.run_in_executor(None, ending[0].session.close)
+        if not self._late.defer(live):
+            await self._loop.run_in_executor(None, live.session.close)
 
     async def close_all(self) -> None:
         """End every process now, those of closed tabs left to boot too: nothing outlives
@@ -406,10 +429,7 @@ class TabRunner:
         ending = [*self.live.values()]
         for live in ending:
             self.quiet.stop(live)
-        for live, timer in self._ending_later.values():
-            timer.cancel()
-            ending.append(live)
-        self._ending_later.clear()
+        ending.extend(self._late.take_all())
         self.live.clear()
         await asyncio.gather(
             *(self._loop.run_in_executor(None, live.session.close) for live in ending)

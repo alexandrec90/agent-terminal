@@ -18,6 +18,7 @@ from agent_terminal.local_models import ModelsHealth
 from agent_terminal.manager import TabManager, switch_view
 from agent_terminal.prompts import claude_transcript_dir
 from agent_terminal.pty_session import SpawnError
+from agent_terminal.runner import LiveTab
 from agent_terminal.sessions import LocalSessions, Survivor
 from agent_terminal.settings import Settings
 from agent_terminal.store import SAVE_DELAY_SECONDS, Snapshot, Tab, load_snapshot, save_snapshot
@@ -872,6 +873,45 @@ def test_describe_tab_names_its_id_project_and_title():
 
 def test_describe_tab_says_untitled_for_a_tab_with_no_title():
     assert module.describe_tab(make_saved_tab("p", id="a1")) == "a1 (repo, 'untitled')"
+
+
+def test_first_active_keeps_the_saved_tab():
+    tabs = [make_saved_tab("p", id="a"), make_saved_tab("p", id="b")]
+    assert module.first_active(tabs, "b") == "b"
+
+
+def test_first_active_falls_back_to_the_first_tab_for_one_gone():
+    tabs = [make_saved_tab("p", id="a"), make_saved_tab("p", id="b")]
+    assert module.first_active(tabs, "gone") == "a"
+    assert module.first_active(tabs, None) == "a"
+
+
+def test_first_active_is_none_with_no_tabs():
+    assert module.first_active([], "a") is None
+
+
+class FieldsBoard:
+    def tab_fields(self, tab: Tab) -> dict[str, Any]:
+        return {"pr": f"pr-of-{tab.id}"}
+
+
+def test_tab_state_joins_the_record_the_process_and_the_pr():
+    tab = make_saved_tab("p", id="a1")
+    live = LiveTab(tab=tab, session=None, status=NEEDS_INPUT)
+    live.awaiting_trust = True
+    live.limited_until = 5.0
+    live.backend = "conpty"
+    settings = type("S", (), {"resume_after_limit": True})()
+    state = module.tab_state(tab, live, settings, FieldsBoard())
+    assert state == {
+        **tab.to_dict(),
+        "status": NEEDS_INPUT,
+        "awaiting_trust": True,
+        "limited_until": 5.0,
+        "backend": "conpty",
+        "resumes_after_limit": True,
+        "pr": "pr-of-a1",
+    }
 
 
 @run

@@ -20,6 +20,7 @@ from agent_terminal.local_models import ModelsHealth
 from agent_terminal.pty_session import PtyProcess, SpawnError
 from agent_terminal.runner import (
     ClaudeTreeFinder,
+    LateEnds,
     LiveTab,
     RunnerEvents,
     ScreenWatch,
@@ -565,6 +566,48 @@ def test_close_all_ends_a_booting_claude_at_once_and_once_only(tmp_path):
         assert rig.runner.live == {}
         await asyncio.sleep(0.1)
         assert waiting.closed == 1
+
+    run(tmp_path, body)
+
+
+def test_late_ends_does_nothing_for_a_booted_claude(tmp_path):
+    async def body(rig: Rig) -> None:
+        session = Ending()
+        live = LiveTab(tab=make_tab(tmp_path), session=session)
+        late = LateEnds(asyncio.get_running_loop())
+        assert late.defer(live) is False
+        assert late.take_all() == []
+        assert session.closed == 0
+
+    run(tmp_path, body)
+
+
+def test_late_ends_ends_a_booting_claude_once_booted(tmp_path):
+    async def body(rig: Rig) -> None:
+        session = Ending()
+        live = LiveTab(tab=make_tab(tmp_path), session=session)
+        live.booting_until = time.monotonic() + 0.05
+        late = LateEnds(asyncio.get_running_loop())
+        assert late.defer(live) is True
+        assert session.closed == 0
+        await settle(lambda: session.closed == 1)
+        assert session.closed == 1
+        assert late.take_all() == []
+
+    run(tmp_path, body)
+
+
+def test_late_ends_take_all_hands_over_the_waiting_and_cancels_their_timers(tmp_path):
+    async def body(rig: Rig) -> None:
+        session = Ending()
+        live = LiveTab(tab=make_tab(tmp_path), session=session)
+        live.booting_until = time.monotonic() + 0.05
+        late = LateEnds(asyncio.get_running_loop())
+        late.defer(live)
+        assert late.take_all() == [live]
+        assert late.take_all() == []
+        await asyncio.sleep(0.1)
+        assert session.closed == 0
 
     run(tmp_path, body)
 

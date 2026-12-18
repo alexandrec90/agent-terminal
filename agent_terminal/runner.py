@@ -33,6 +33,13 @@ DECLINED_NOTE = "\r\nThis folder wasn't trusted, so no worktree was made.\r\n"
 REDRAW_GAP_SECONDS = 0.15
 # What Claude Code's fullscreen renderer writes first: entering the alternate screen.
 ALTERNATE_SCREEN = "\x1b[?1049h"
+# Claude Code 2.1.352 records each fullscreen launch as booting until ten seconds after
+# its interface is up, and one that dies before then as a crash of the renderer: the
+# machine's next Claude starts classic, and repeated ones turn fullscreen off for good.
+# Its first status report comes as the interface is up, so a tab closed sooner has its
+# process ended this long after that report, or this long after its launch with none.
+BOOTED_AFTER_REPORT_SECONDS = 12.0
+BOOTED_AFTER_LAUNCH_SECONDS = 30.0
 
 
 class ScreenWatch:
@@ -76,6 +83,9 @@ class LiveTab:
     resumed_for: float | None = None
     # A Claude start not yet judged fullscreen or classic, which the app's log records.
     screen: ScreenWatch | None = None
+    # Until when, on the monotonic clock, ending a fullscreen Claude start would count as
+    # a failed boot: see `BOOTED_AFTER_REPORT_SECONDS`. None for anything else.
+    booting_until: float | None = None
     # For a local tool that reports no state of its own, and the check it waits on.
     quiet: QuietWatch | None = None
     quiet_timer: asyncio.TimerHandle | None = None
@@ -122,6 +132,9 @@ def judge_screen(live: LiveTab, state: str) -> None:
     if watch is None or state in (attention.BLOCKED, "clear"):
         return
     live.screen = None
+    if live.booting_until is not None:
+        booted = time.monotonic() + BOOTED_AFTER_REPORT_SECONDS
+        live.booting_until = min(live.booting_until, booted)
     screen = "fullscreen" if watch.entered else "classic"
     log.info("claude tab %s came up on the %s screen", live.tab.id, screen)
 
@@ -225,6 +238,8 @@ class TabRunner:
         self._events = events
         self._models = models
         self.live: dict[str, LiveTab] = {}
+        # Closed tabs whose Claude is left to finish booting, and when it is ended.
+        self._ending_later: dict[str, tuple[LiveTab, asyncio.TimerHandle]] = {}
         self.trees = ClaudeTreeFinder(settings.claude_home, loop, events.changed)
         self._finder = CodexSessionFinder(
             settings.codex_home,
@@ -328,6 +343,7 @@ class TabRunner:
         if agents.speaks_claude(tab) and launch.env != agents.CLASSIC_RENDERER:
             # Before the start: its output can reach the loop while this awaits it.
             live.screen = ScreenWatch()
+            live.booting_until = time.monotonic() + BOOTED_AFTER_LAUNCH_SECONDS
         self.quiet.watch(live)
         start = live.session.start
         try:
@@ -365,15 +381,39 @@ class TabRunner:
         live.session.write(data)
 
     async def close(self, tab_id: str) -> None:
-        """End a tab's process, if it has one."""
+        """End a tab's process, if it has one. A Claude still booting is left to finish
+        first, out of sight, as ending it then would cost the next start its fullscreen."""
         live = self.live.pop(tab_id, None)
-        if live is not None:
-            self.quiet.stop(live)
-            await self._loop.run_in_executor(None, live.session.close)
+        if live is None:
+            return
+        self.quiet.stop(live)
+        wait = (live.booting_until or 0.0) - time.monotonic()
+        if wait > 0:
+            log.info("ending closed tab %s's claude in %.0f s, once it has booted", tab_id, wait)
+            timer = self._loop.call_later(wait, self._end_later, tab_id)
+            self._ending_later[tab_id] = (live, timer)
+            return
+        await self._loop.run_in_executor(None, live.session.close)
+
+    def _end_later(self, tab_id: str) -> None:
+        ending = self._ending_later.pop(tab_id, None)
+        if ending is not None:
+            self._loop.run_in_executor(None, ending[0].session.close)
 
     async def close_all(self) -> None:
-        """End every process."""
-        await asyncio.gather(*(self.close(tab_id) for tab_id in list(self.live)))
+        """End every process now, those of closed tabs left to boot too: nothing outlives
+        the app to end them later."""
+        ending = [*self.live.values()]
+        for live in ending:
+            self.quiet.stop(live)
+        for live, timer in self._ending_later.values():
+            timer.cancel()
+            ending.append(live)
+        self._ending_later.clear()
+        self.live.clear()
+        await asyncio.gather(
+            *(self._loop.run_in_executor(None, live.session.close) for live in ending)
+        )
 
     async def find_unfound_sessions(self) -> None:
         """Last chance for a Codex tab that never reported a status after its first turn."""

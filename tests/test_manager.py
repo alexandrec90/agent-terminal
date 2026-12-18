@@ -166,6 +166,13 @@ def no_restore_gap(monkeypatch):
     monkeypatch.setattr(module, "RESTORE_GAP_SECONDS", 0)
 
 
+@pytest.fixture(autouse=True)
+def no_boot_wait(monkeypatch):
+    """A closed tab's Claude is ended at once here; `test_runner.py` covers the wait."""
+    monkeypatch.setattr("agent_terminal.runner.BOOTED_AFTER_LAUNCH_SECONDS", 0)
+    monkeypatch.setattr("agent_terminal.runner.BOOTED_AFTER_REPORT_SECONDS", 0)
+
+
 def run(coroutine_function):
     """Run an async test against a `Rig` on the test's own event loop."""
 

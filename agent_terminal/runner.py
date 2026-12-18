@@ -28,6 +28,24 @@ log = logging.getLogger(__name__)
 DECLINED_NOTE = "\r\nThis folder wasn't trusted, so no worktree was made.\r\n"
 # Between the two resizes of `redraw`: long enough that the process sees two changes.
 REDRAW_GAP_SECONDS = 0.15
+# What Claude Code's fullscreen renderer writes first: entering the alternate screen.
+ALTERNATE_SCREEN = "\x1b[?1049h"
+
+
+class ScreenWatch:
+    """Whether a start has entered the alternate screen, in output cut into any chunks.
+    Claude Code does so before its first status report when it renders fullscreen."""
+
+    def __init__(self) -> None:
+        self.entered = False
+        self._tail = ""
+
+    def feed(self, text: str) -> None:
+        if self.entered:
+            return
+        joined = self._tail + text
+        self.entered = ALTERNATE_SCREEN in joined
+        self._tail = joined[-(len(ALTERNATE_SCREEN) - 1) :]
 
 
 @dataclass
@@ -53,6 +71,8 @@ class LiveTab:
     limited_until: float | None = None
     # The limit the tab was last sent back to work after, so it is sent once.
     resumed_for: float | None = None
+    # A Claude start not yet judged fullscreen or classic, which the app's log records.
+    screen: ScreenWatch | None = None
 
 
 def state_of(live: LiveTab) -> dict[str, Any]:
@@ -236,8 +256,11 @@ class TabRunner:
     async def _run(self, live: LiveTab, launch: agents.Launch) -> None:
         tab = live.tab
         argv = agents.shell_argv(self._settings.shell, launch.argv)
-        env = agents.agent_env(os.environ)
+        env = {**agents.agent_env(os.environ), **launch.env}
         live.started_at = time.time()
+        if tab.agent == agents.CLAUDE and launch.env != agents.CLASSIC_RENDERER:
+            # Before the start: its output can reach the loop while this awaits it.
+            live.screen = ScreenWatch()
         start = live.session.start
         try:
             await self._loop.run_in_executor(None, start, argv, launch.cwd, env, live.size)
@@ -302,6 +325,8 @@ class TabRunner:
     def _deliver(self, live: LiveTab, text: str, payloads: list[str]) -> None:
         if self.live.get(live.tab.id) is not live:
             return
+        if live.screen is not None:
+            live.screen.feed(text)
         self._events.output(live.tab.id, text)
         if any([self._apply(live, payload) for payload in payloads]):
             # Kept with the process too, for a window that comes back without a goodbye.
@@ -314,6 +339,7 @@ class TabRunner:
         before = (live.status, tab.attention, tab.parked, tab.title, live.awaiting_trust)
         state = attention.parse_program_state(payload)
         if state is not None:
+            self._judge_screen(live, state)
             live.used_at = time.monotonic()
             current = Presence(live.status, tab.attention, tab.parked)
             updated = attention.advance(current, state, user_engaged=live.user_engaged)
@@ -335,6 +361,17 @@ class TabRunner:
         if changed and live.user_engaged:
             tab.updated_at = time.time()
         return changed
+
+    def _judge_screen(self, live: LiveTab, state: str) -> None:
+        """Log, once a Claude start first reports itself up, which renderer it came up on.
+        Its trust screen comes first and may be drawn either way, and `clear` is the shell
+        saying Claude has gone, so neither is judged."""
+        watch = live.screen
+        if watch is None or state in (attention.BLOCKED, "clear"):
+            return
+        live.screen = None
+        screen = "fullscreen" if watch.entered else "classic"
+        log.info("claude tab %s came up on the %s screen", live.tab.id, screen)
 
     def _past_trust(self, live: LiveTab, state: str) -> None:
         """The first state after the trust screen answers it: `clear` if it was declined,

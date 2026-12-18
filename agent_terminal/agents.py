@@ -11,8 +11,9 @@ import itertools
 import json
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 
 from agent_terminal.settings import Settings
 from agent_terminal.store import Tab
@@ -38,6 +39,9 @@ INHERITED_ENV_TO_DROP = frozenset(
 )
 INHERITED_PREFIXES_TO_DROP = ("CLAUDE_CODE_SESSION_", "CLAUDE_CODE_MESSAGING_")
 
+# What Claude Code names as the switch that "forces" its classic renderer.
+CLASSIC_RENDERER = MappingProxyType({"CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN": "1"})
+
 # PowerShell's spelling of the OSC 7501 `clear` that `attention.py` reads.
 AGENT_RETURNED = '"`e]7501;state=clear`e\\"'
 
@@ -56,6 +60,8 @@ class Launch:
     resumes: bool = False
     # The agent cuts a worktree, which `claude -w` refuses to do in an untrusted folder.
     makes_worktree: bool = False
+    # Set for this start alone, over the tab's environment.
+    env: Mapping[str, str] = field(default_factory=dict)
 
 
 def new_session_id(agent: str) -> str | None:
@@ -135,8 +141,14 @@ def claude_launch(tab: Tab, settings: Settings, prompt: str | None = None) -> La
 
 def claude_trust_launch(tab: Tab, settings: Settings) -> Launch:
     """Plain Claude, for its trust screen alone: it has no other way to be asked, and no
-    conversation starts here, so the session the tab was given is left for the real start."""
-    return Launch(tab.project_path, [settings.claude_command])
+    conversation starts here, so the session the tab was given is left for the real start.
+
+    On the classic renderer, as it is ended the moment the screen is answered. Claude Code
+    2.1.352 counts a fullscreen launch that dies within ten seconds of starting as a crash
+    of its fullscreen renderer, starts the machine's next launch on the classic renderer
+    -- the real start this one makes way for -- and turns fullscreen off for good after
+    repeated ones."""
+    return Launch(tab.project_path, [settings.claude_command], env=CLASSIC_RENDERER)
 
 
 def codex_launch(tab: Tab, settings: Settings) -> Launch:

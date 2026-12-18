@@ -107,7 +107,19 @@ class TestTrustLaunch:
     def test_runs_claude_alone_where_the_worktree_will_be_made_from(self, tmp_path, settings):
         tab = make_tab(tmp_path, CLAUDE, worktree=True, session_id="abc")
         launch = agents.claude_trust_launch(tab, settings)
-        assert launch == agents.Launch(tab.project_path, ["claude"])
+        assert (launch.cwd, launch.argv) == (tab.project_path, ["claude"])
+
+    def test_draws_on_the_classic_renderer_alone(self, tmp_path, settings):
+        """Ended at the answer, a fullscreen one would count as a crash of Claude's renderer
+        and send the machine's next Claude start classic."""
+        tab = make_tab(tmp_path, CLAUDE, worktree=True, session_id="abc")
+        launch = agents.claude_trust_launch(tab, settings)
+        assert dict(launch.env) == {"CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN": "1"}
+
+    def test_every_other_start_sets_nothing_of_its_own(self, tmp_path, settings):
+        tab = make_tab(tmp_path, CLAUDE, worktree=True, session_id="abc")
+        assert agents.claude_launch(tab, settings).env == {}
+        assert agents.codex_launch(make_tab(tmp_path, CODEX), settings).env == {}
 
 
 class TestResumeFlag:

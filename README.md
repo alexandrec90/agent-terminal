@@ -110,6 +110,9 @@ open PRs each minute. So a project with an open PR has a group even with no sess
 | **Push** | Its PR is open and it has changes the PR has not: the same skill adds them |
 | **New PR** | Its PR merged and it has changes since: its agent ships those alone as a new one |
 
+No button shows while `gh` cannot say whether the branch has a PR: a squash-merged
+branch's commits would otherwise read as never shipped.
+
 The button needs the project to have the `land` skill, and works while the agent is at its
 prompt. It types there, so anything already typed is sent along with it.
 

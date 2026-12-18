@@ -54,6 +54,14 @@ class QuietWatch:
                 return WORKING
         return None
 
+    def due_in(self, now: float) -> float:
+        """Seconds until output will have been quiet long enough, 0 once it has or before
+        any. A timer may fire early: asyncio runs one up to a clock tick before its time,
+        and Windows' monotonic clock ticks every 15.6 ms."""
+        if self._last_output is None:
+            return 0.0
+        return max(0.0, self._last_output + self.quiet_seconds - now)
+
     def check(self, now: float) -> str | None:
         """A state to report once output has been quiet long enough, if it is news."""
         if self._last_output is None or now - self._last_output < self.quiet_seconds:

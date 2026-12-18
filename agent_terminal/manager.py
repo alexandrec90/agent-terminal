@@ -143,7 +143,13 @@ class TabManager:
         self._terminal.take_size(message)
         self._projects.send_projects()
         if self._restored:
+            # The page is back, after the PC slept or a reload. Output on its way as the
+            # connection went is lost, so every process repaints its screen.
             self._emit_state()
+            for tab_id, live in self.runner.live.items():
+                if not live.tab.asleep:
+                    live.size = self._terminal.size
+                    self.runner.redraw(tab_id)
             return
         self._restored = True
         self.board.start()
@@ -158,6 +164,9 @@ class TabManager:
         folder = folders.resolve_folder(message["path"])
         if not folder.is_dir():
             raise ValueError(f"not a folder: {folder}")
+        waited = message.get("start_wait_ms")
+        if isinstance(waited, int):  # read by `checks/page_link.py`
+            log.info("new session from a group: Start was ready after %d ms", waited)
         wanted = bool(message.get("worktree"))
         can_cut = await self._loop.run_in_executor(None, folders.can_cut_worktree, folder)
         worktree = wanted and can_cut

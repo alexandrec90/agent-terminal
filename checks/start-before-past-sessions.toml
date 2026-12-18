@@ -1,0 +1,22 @@
+# An acceptance check (devkit's `scripts/acceptance.py`, `.claude/rules/local-e2e.md`).
+#
+# The page times how long Start stayed disabled after a group's "+" opened the dialog, and
+# the app logs it with each session the owner starts that way.
+
+request = "I should be able to create a new session before past sessions are loaded."
+symptom = "In the dialog a group's + opens, Start was disabled while past sessions were loading (2026-12-17)."
+asked = "2026-12-17"
+on = "DESKTOP-ML5F3PJ"
+# Nothing to judge until the owner starts a session from a group's "+".
+case = "group_sessions_started"
+
+run = [
+  '"{python}" "{checkout}\checks\page_link.py" "{home}\AppData\Local\AgentTerminal\agent-terminal.log"',
+]
+
+[measure.group_sessions_started]
+min = 1
+
+# Usable as the dialog opens: below what a person could notice, waiting on no lookup.
+[measure.slowest_start_ms]
+max = 100

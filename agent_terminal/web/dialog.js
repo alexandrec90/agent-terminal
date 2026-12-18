@@ -60,6 +60,10 @@ export class NewTabDialog {
     this.past = new PastSessions(requests, () => this.dialog.close());
     this.requested = null;
     this.folder = null;
+    // A group's folder, and when its dialog opened and Start was first usable.
+    this.fixed = null;
+    this.openedAt = 0;
+    this.readyAt = null;
     this.error = "";
     this.wantsWorktree = true;
     this.dialog = document.getElementById("new-tab");
@@ -133,6 +137,9 @@ export class NewTabDialog {
 
   // `fixed` is a group's folder, as { path, name }; without one, any folder can be chosen.
   open(fixed = null) {
+    this.fixed = fixed;
+    this.openedAt = performance.now();
+    this.readyAt = null;
     this.wantsWorktree = true;
     this.pathInput.value = "";
     this.projectField.hidden = fixed !== null;
@@ -273,6 +280,15 @@ export class NewTabDialog {
     this.render();
   }
 
+  // What a session can start in now. A group's folder has had sessions before, so it is
+  // taken to be a usable repository until the backend says otherwise: starting one waits
+  // on no lookup. The backend checks again, and cuts no worktree where none can be.
+  startable() {
+    if (this.folder) return this.folder;
+    if (!this.fixed || this.requested !== this.fixed.path) return null;
+    return { path: this.fixed.path, exists: true, is_git: true, has_commits: true };
+  }
+
   agent() {
     return new FormData(this.form).get("agent");
   }
@@ -292,7 +308,8 @@ export class NewTabDialog {
 
   render() {
     const blocker = worktreeBlocker(this.folder);
-    const usable = takesWorktree(this.folder);
+    const folder = this.startable();
+    const usable = takesWorktree(folder);
     this.worktree.disabled = !usable;
     this.worktree.checked = usable && this.wantsWorktree;
     this.worktreeLabel.classList.toggle("disabled", !usable);
@@ -307,15 +324,19 @@ export class NewTabDialog {
     });
     this.notes.replaceChildren(...lines);
     this.notes.hidden = lines.length === 0;
-    this.start.disabled = !this.folder?.exists;
+    this.start.disabled = !folder?.exists;
+    if (folder?.exists) this.readyAt ??= performance.now();
   }
 
   submit() {
-    if (!this.folder?.exists) return;
-    this.requests.start({
-      path: this.folder.path,
+    const folder = this.startable();
+    if (!folder?.exists) return;
+    const choice = {
+      path: folder.path,
       agent: this.agent(),
-      worktree: takesWorktree(this.folder) && this.worktree.checked,
-    });
+      worktree: takesWorktree(folder) && this.worktree.checked,
+    };
+    if (this.fixed) choice.start_wait_ms = Math.round(this.readyAt - this.openedAt);
+    this.requests.start(choice);
   }
 }

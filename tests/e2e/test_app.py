@@ -862,6 +862,53 @@ def test_a_socket_refused_at_first_is_tried_again(tmp_path):
     scenario(tmp_path, body)
 
 
+def test_a_socket_lost_in_use_comes_back_with_what_was_asked_meanwhile(tmp_path):
+    """The PC sleeping closes the socket. The page never opened another, so the new-session
+    dialog looked for past sessions for good and could not start one."""
+
+    async def body(app: App, window: Window) -> None:
+        tab = await open_tab(window, "alpha")
+        await window.js(
+            "(() => { const send = WebSocket.prototype.send;"
+            " WebSocket.prototype.send = function (data) {"
+            " window.__socket = this; return send.call(this, data); };"
+            " window.__agentTerminal.send({type: 'app_status'}); window.__socket.close(); })()"
+        )
+        await window.click('[data-project="alpha"] .group-add')
+        await window.wait(
+            "document.getElementById('resume-list').getAttribute('aria-busy') === 'false'",
+            "the past sessions, asked for while disconnected",
+        )
+        await window.start_session()
+        await window.wait("window.__agentTerminal.tabs().length === 2", "the new tab")
+        # The tab that was open still answers.
+        await window.type_into(tab, "ask\r")
+        await window.wait_class(tab, has("attention"), "the first tab's agent")
+        assert "page reconnected after" in app_log(app)
+
+    scenario(tmp_path, body)
+
+
+def test_a_session_starts_while_past_sessions_are_still_loading(tmp_path):
+    async def body(_app: App, window: Window) -> None:
+        await open_tab(window, "alpha")
+        # Neither lookup is ever answered, as when they are slow.
+        await window.js(
+            "(() => { const send = WebSocket.prototype.send;"
+            " WebSocket.prototype.send = function (data) {"
+            " if (['past_sessions', 'inspect_folder'].includes(JSON.parse(data).type)) return;"
+            " send.call(this, data); }; })()"
+        )
+        await window.click('[data-project="alpha"] .group-add')
+        assert await window.js("document.getElementById('new-tab-start').disabled") is False
+        busy = "document.getElementById('resume-list').getAttribute('aria-busy')"
+        assert await window.js(busy) == "true"
+        await window.start_session()
+        await window.wait("window.__agentTerminal.tabs().length === 2", "the new tab")
+
+    scenario(tmp_path, body)
+
+
 def test_a_folder_outside_git_says_why_and_can_be_made_ready(tmp_path):
     async def body(_app: App, window: Window) -> None:
         (tmp_path / "projects" / "beta" / "kept.txt").write_text("x", encoding="utf-8")

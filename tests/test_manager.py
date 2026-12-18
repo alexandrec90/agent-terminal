@@ -39,9 +39,10 @@ def make_commit(folder: Path) -> None:
 
 
 class FakeProcess:
-    def __init__(self, argv, cwd) -> None:
+    def __init__(self, argv, cwd, env=None) -> None:
         self.argv = argv
         self.cwd = cwd
+        self.env = dict(env or {})
         self.pid = 100
         self.exitstatus: int | None = None
         self.written: list[str] = []
@@ -124,10 +125,10 @@ class Rig:
     def set_clipboard(self, text: str) -> None:
         self.clipboard = text
 
-    def spawn(self, argv, cwd, _env, dimensions):
+    def spawn(self, argv, cwd, env, dimensions):
         if self.spawn_error is not None:
             raise self.spawn_error
-        process = FakeProcess(argv, cwd)
+        process = FakeProcess(argv, cwd, env)
         self.processes.append(process)
         self.sizes.append(dimensions)
         return process
@@ -1392,6 +1393,74 @@ async def test_accepting_trust_loops_back_to_the_worktree(rig):
     assert {"type": "reset", "id": tab["id"]} in rig.messages
     assert rig.tabs()[0]["id"] == tab["id"]
     assert rig.tabs()[0]["awaiting_trust"] is False
+
+
+CLASSIC = "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN"
+
+
+@run
+async def test_the_trust_screen_alone_is_drawn_classic(rig):
+    """The bug: Claude Code 2.1.352 counts a fullscreen launch ended within ten seconds as a
+    crash of its renderer. Ending the trust screen's process at the answer made the
+    machine's next Claude -- this tab's real start -- come up classic, and repeated ones
+    turned fullscreen off for good."""
+    rig.make_repository()
+    distrust(rig)
+    await rig.hello()
+    tab = await rig.create(worktree=True)
+    assert rig.processes[0].env[CLASSIC] == "1"
+
+    await rig.output(tab["id"], status("idle"))
+    await settle(lambda: len(rig.processes) == 2)
+    assert CLASSIC not in rig.processes[1].env
+
+
+@run
+async def test_a_trusted_start_is_left_to_the_users_renderer(rig):
+    await rig.hello()
+    await rig.create()
+    assert CLASSIC not in rig.processes[0].env
+
+
+@run
+async def test_the_screen_a_claude_start_came_up_on_is_logged(rig, caplog):
+    await rig.hello()
+    fullscreen = await rig.create()
+    classic = await rig.create()
+    with caplog.at_level(logging.INFO, logger="agent_terminal.runner"):
+        # Split across chunks, as a pseudo-console may deliver it.
+        await rig.output(fullscreen["id"], "\x1b[?10")
+        await rig.output(fullscreen["id"], "49h" + status("idle"))
+        await rig.output(classic["id"], "plain text" + status("idle"))
+        await rig.output(fullscreen["id"], status("working"))
+    said = [m for m in caplog.messages if m.startswith("claude tab")]
+    assert said == [
+        f"claude tab {fullscreen['id']} came up on the fullscreen screen",
+        f"claude tab {classic['id']} came up on the classic screen",
+    ]
+
+
+@run
+async def test_a_screen_is_not_judged_on_its_trust_screen_or_its_exit(rig, caplog):
+    await rig.hello()
+    tab = await rig.create()
+    with caplog.at_level(logging.INFO, logger="agent_terminal.runner"):
+        await rig.output(tab["id"], status(TRUST_SCREEN))
+        await rig.output(tab["id"], status("clear"))
+    assert not [m for m in caplog.messages if m.startswith("claude tab")]
+
+
+@run
+async def test_neither_codex_nor_the_trust_screens_own_process_is_judged(rig, caplog):
+    rig.make_repository()
+    await rig.hello()
+    codex = await rig.create(agent="codex")
+    distrust(rig)
+    asking = await rig.create(worktree=True)
+    with caplog.at_level(logging.INFO, logger="agent_terminal.runner"):
+        await rig.output(codex["id"], status("idle"))
+        await rig.output(asking["id"], status(TRUST_SCREEN))
+    assert not [m for m in caplog.messages if m.startswith("claude tab")]
 
 
 # What Claude Code 2.1.332 reports while its trust screen is up, captured under a PTY.

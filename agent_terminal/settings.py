@@ -34,6 +34,12 @@ def default_claude_config_file() -> Path:
     return (Path(override) if override else Path.home()) / ".claude.json"
 
 
+def default_local_clients_dir() -> Path:
+    """Where offline-ai puts each coding tool's ready config, honouring its own override."""
+    override = os.environ.get("OFFLINE_AI_HOME")
+    return (Path(override) if override else Path("C:/offline-ai")) / "clients"
+
+
 class Settings(BaseSettings):
     """The paths and commands the app runs against."""
 
@@ -48,6 +54,25 @@ class Settings(BaseSettings):
     claude_command: str = "claude"
     codex_command: str = "codex"
     gh_command: str = "gh"
+    # What a local tab runs against the user's own models (`local_models.py`): "claude"
+    # (Claude Code with offline-ai's settings profile), "opencode", "aider", or any other
+    # command line, run as written. A tab keeps the choice it was opened with.
+    local_client: str = "claude"
+    opencode_command: str = "opencode"
+    aider_command: str = "aider"
+    # offline-ai's per-tool configs: `claude-code/settings.json`, `opencode/opencode.json`,
+    # `aider/.aider.conf.yml`. Which model, server or provider answers is theirs to say.
+    local_clients_dir: Path = Field(default_factory=default_local_clients_dir)
+    # The failover router every client PC runs, and the endpoint coding tools use.
+    local_router_url: str = "http://127.0.0.1:8090"
+    local_endpoint: str = "chat"
+    # How long the probe through the router may take: it tries every backend in turn.
+    local_probe_seconds: float = 30.0
+    # How often a local tab whose models are down asks again.
+    local_retry_seconds: float = 15.0
+    # For a local tool that reports no state: output quiet this long after a turn
+    # began means the turn is over (`quiet.py`).
+    local_quiet_seconds: float = 5.0
     # devkit's checkout, whose `logs/` hold its local test tiers' results. Beside the
     # projects unless said otherwise.
     devkit_dir: Path | None = None

@@ -73,7 +73,7 @@ class SessionBranches:
 
     def of(self, tab: Tab) -> tuple[Path | None, str | None]:
         """The repository and branch the tab's session was last on, if it was on one."""
-        if tab.agent != agents.CLAUDE or not tab.session_id:
+        if not agents.speaks_claude(tab) or not tab.session_id:
             return None, None
         with self._lock:
             found = self._read(tab.session_id)

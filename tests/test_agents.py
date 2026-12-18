@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from agent_terminal import agents
-from agent_terminal.agents import CLAUDE, CODEX
+from agent_terminal.agents import CLAUDE, CLAUDE_CLIENT, CODEX, LOCAL
 from agent_terminal.settings import Settings
 from agent_terminal.store import Tab
 
@@ -17,6 +17,8 @@ def settings(tmp_path: Path) -> Settings:
         data_dir=tmp_path / "data",
         claude_home=tmp_path / "claude",
         codex_home=tmp_path / "codex",
+        # Never the machine's own: offline-ai installs its configs there on a real PC.
+        local_clients_dir=tmp_path / "no-clients",
     )
 
 
@@ -275,6 +277,190 @@ def test_launch_for_hands_claude_the_prompt_and_codex_none(tmp_path, settings):
     assert agents.launch_for(claude, settings, "continue").argv[-1] == "continue"
     codex = make_tab(tmp_path, CODEX, session_id="abc")
     assert agents.launch_for(codex, settings, "continue").argv == ["codex", "resume", "abc"]
+
+
+def local_tab(tmp_path: Path, client: str | None = CLAUDE_CLIENT, **fields) -> Tab:
+    return make_tab(tmp_path, LOCAL, local_client=client, **fields)
+
+
+@pytest.fixture
+def clients(settings: Settings) -> Path:
+    """offline-ai's client configs, as `clients.py install` lays them out."""
+    settings.local_clients_dir = settings.data_dir / "clients"
+    return settings.local_clients_dir
+
+
+def put(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{}", encoding="utf-8")
+    return path
+
+
+class TestKinds:
+    @pytest.mark.parametrize(
+        ("agent", "client", "claude"),
+        [
+            (CLAUDE, None, True),
+            (CODEX, None, False),
+            (LOCAL, CLAUDE_CLIENT, True),
+            (LOCAL, "opencode", False),
+            (LOCAL, "aider", False),
+            (LOCAL, "my-tool --flag", False),
+        ],
+    )
+    def test_what_runs_claude_code_is_treated_as_claude(self, tmp_path, agent, client, claude):
+        assert agents.runs_claude(agent, client) is claude
+        tab = make_tab(tmp_path, agent, local_client=client)
+        assert agents.speaks_claude(tab) is claude
+        assert agents.trust_agent(agent, client) == (CLAUDE if claude else agent)
+        assert (agents.new_session_id(agent, client) is not None) is claude
+
+    def test_only_local_tools_but_claude_code_report_no_status(self, tmp_path):
+        assert agents.reports_status(make_tab(tmp_path, CLAUDE))
+        assert agents.reports_status(make_tab(tmp_path, CODEX))
+        assert agents.reports_status(local_tab(tmp_path))
+        assert not agents.reports_status(local_tab(tmp_path, "opencode"))
+        assert not agents.reports_status(local_tab(tmp_path, "aider"))
+
+    def test_only_local_tools_but_claude_code_cut_no_worktree(self):
+        assert agents.cuts_worktree(CLAUDE, None)
+        assert agents.cuts_worktree(CODEX, None)
+        assert agents.cuts_worktree(LOCAL, CLAUDE_CLIENT)
+        assert not agents.cuts_worktree(LOCAL, "opencode")
+        assert not agents.cuts_worktree(LOCAL, "aider")
+
+    def test_local_is_a_kind_of_tab(self):
+        assert LOCAL in agents.AGENTS
+
+
+class TestLocalLaunch:
+    def test_claude_code_starts_on_offline_ais_profile(self, tmp_path, settings, clients):
+        tab = local_tab(tmp_path, session_id="abc")
+        launch = agents.launch_for(tab, settings)
+        profile = str(clients / "claude-code" / "settings.json")
+        assert launch == agents.Launch(
+            tab.project_path, ["claude", "--settings", profile, "--session-id", "abc"]
+        )
+
+    def test_a_tab_from_before_the_choice_runs_claude_code(self, tmp_path, settings, clients):
+        tab = local_tab(tmp_path, None, session_id="abc")
+        assert agents.launch_for(tab, settings).argv[1] == "--settings"
+
+    def test_claude_code_resumes_its_session_on_the_profile(self, tmp_path, settings, clients):
+        write_claude_session(settings, "abc")
+        tab = local_tab(tmp_path, session_id="abc")
+        launch = agents.launch_for(tab, settings, "continue")
+        profile = str(clients / "claude-code" / "settings.json")
+        assert launch.argv == ["claude", "--settings", profile, "--resume", "abc", "continue"]
+        assert launch.resumes
+
+    def test_claude_code_lets_claude_name_a_worktree(self, tmp_path, settings, clients):
+        tab = local_tab(tmp_path, session_id="abc", worktree=True)
+        launch = agents.launch_for(tab, settings)
+        assert launch.argv[-1] == "--worktree"
+        assert launch.makes_worktree
+
+    def test_its_trust_screen_is_on_the_profile_too(self, tmp_path, settings, clients):
+        launch = agents.claude_trust_launch(local_tab(tmp_path), settings)
+        profile = str(clients / "claude-code" / "settings.json")
+        assert launch.argv == ["claude", "--settings", profile]
+        assert launch.env == agents.CLASSIC_RENDERER
+
+    def test_a_plain_claude_tab_takes_no_profile(self, tmp_path, settings, clients):
+        assert "--settings" not in agents.launch_for(make_tab(tmp_path, CLAUDE), settings).argv
+
+    def test_opencode_reads_offline_ais_config(self, tmp_path, settings, clients):
+        config = put(clients / "opencode" / "opencode.json")
+        launch = agents.launch_for(local_tab(tmp_path, "opencode"), settings)
+        assert launch.argv == ["opencode"]
+        assert launch.env == {"OPENCODE_CONFIG": str(config)}
+        assert not launch.resumes and not launch.makes_worktree
+
+    def test_opencode_without_it_reads_its_own(self, tmp_path, settings, clients):
+        launch = agents.launch_for(local_tab(tmp_path, "opencode"), settings)
+        assert launch.env == {}
+
+    def test_aider_reads_offline_ais_config_and_metadata(self, tmp_path, settings, clients):
+        config = put(clients / "aider" / ".aider.conf.yml")
+        metadata = put(clients / "aider" / ".aider.model.metadata.json")
+        settings.aider_command = "C:/tools/aider.exe"
+        launch = agents.launch_for(local_tab(tmp_path, "aider"), settings)
+        assert launch.argv == [
+            "C:/tools/aider.exe",
+            "--config",
+            str(config),
+            "--model-metadata-file",
+            str(metadata),
+        ]
+
+    def test_aider_without_them_reads_its_own(self, tmp_path, settings, clients):
+        assert agents.launch_for(local_tab(tmp_path, "aider"), settings).argv == ["aider"]
+
+    def test_tools_but_claude_code_start_afresh_in_the_tabs_folder(self, tmp_path, settings):
+        tab = local_tab(tmp_path, "aider", session_id="old", cwd=str(tmp_path))
+        launch = agents.launch_for(tab, settings, "continue")
+        assert launch == agents.Launch(str(tmp_path), ["aider"])
+
+    def test_a_folder_gone_falls_back_to_the_project(self, tmp_path, settings):
+        tab = local_tab(tmp_path, "opencode", cwd=str(tmp_path / "gone"))
+        assert agents.launch_for(tab, settings).cwd == tab.project_path
+
+    def test_any_other_command_runs_as_written(self, tmp_path, settings):
+        tab = local_tab(tmp_path, '"C:/Program Files/My Tool/tool.exe" --model chat')
+        launch = agents.launch_for(tab, settings)
+        assert launch.argv == ["C:/Program Files/My Tool/tool.exe", "--model", "chat"]
+
+
+class TestClaudeCommand:
+    def test_a_claude_tab_runs_claude_bare(self, tmp_path, settings):
+        tab = make_tab(tmp_path, CLAUDE)
+        assert agents.claude_command(tab, settings) == [settings.claude_command]
+
+    def test_a_local_tab_adds_offline_ai_s_profile(self, tmp_path, settings, clients):
+        profile = clients / agents.CLAUDE_PROFILE
+        argv = agents.claude_command(local_tab(tmp_path), settings)
+        assert argv == [settings.claude_command, "--settings", str(profile)]
+
+
+class TestLocalLaunchByClient:
+    def test_no_client_named_is_claude_code_on_the_profile(self, tmp_path, settings, clients):
+        launch = agents.local_launch(local_tab(tmp_path, None), settings, "go on")
+        profile = str(clients / agents.CLAUDE_PROFILE)
+        assert launch.argv[:3] == [settings.claude_command, "--settings", profile]
+        assert "--session-id" in launch.argv
+
+    def test_opencode_without_its_config_gets_no_env(self, tmp_path, settings, clients):
+        tab = local_tab(tmp_path, "opencode")
+        launch = agents.local_launch(tab, settings)
+        assert launch == agents.Launch(tab.project_path, [settings.opencode_command], env={})
+
+    def test_aider_with_its_configs_is_handed_both(self, tmp_path, settings, clients):
+        config = put(clients / agents.AIDER_CONFIG)
+        metadata = put(clients / agents.AIDER_METADATA)
+        launch = agents.local_launch(local_tab(tmp_path, "aider"), settings)
+        assert launch.argv == [
+            settings.aider_command,
+            "--config",
+            str(config),
+            "--model-metadata-file",
+            str(metadata),
+        ]
+
+
+class TestCommandLine:
+    @pytest.mark.parametrize(
+        ("line", "argv"),
+        [
+            ("tool", ["tool"]),
+            ("tool  --a b", ["tool", "--a", "b"]),
+            ('"C:/a b/t.exe" "x y"', ["C:/a b/t.exe", "x y"]),
+            ("C:\\tools\\t.exe --dir C:\\x", ["C:\\tools\\t.exe", "--dir", "C:\\x"]),
+            ('tool "unclosed', ["tool", '"unclosed']),
+            ("", []),
+        ],
+    )
+    def test_split_as_a_windows_prompt_would(self, line, argv):
+        assert agents.command_line(line) == argv
 
 
 class TestShell:

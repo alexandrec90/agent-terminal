@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import itertools
 import json
+import shlex
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -20,7 +21,21 @@ from agent_terminal.store import Tab
 
 CLAUDE = "claude"
 CODEX = "codex"
-AGENTS = (CLAUDE, CODEX)
+# Coding offline against the user's own models, through offline-ai's router. Which tool
+# runs is the tab's `local_client`; which model answers is offline-ai's business, never
+# this app's, so nothing here names one.
+LOCAL = "local"
+AGENTS = (CLAUDE, CODEX, LOCAL)
+
+# The tools a local tab knows by name. Any other `local_client` is a command line.
+CLAUDE_CLIENT = "claude"
+OPENCODE_CLIENT = "opencode"
+AIDER_CLIENT = "aider"
+# offline-ai's configs, under `Settings.local_clients_dir`.
+CLAUDE_PROFILE = Path("claude-code") / "settings.json"
+OPENCODE_CONFIG = Path("opencode") / "opencode.json"
+AIDER_CONFIG = Path("aider") / ".aider.conf.yml"
+AIDER_METADATA = Path("aider") / ".aider.model.metadata.json"
 
 # Set by a parent terminal or Claude session, and false for a tab's process. Started under
 # a Claude session's identity, Claude writes no transcript, so the tab could never resume;
@@ -64,10 +79,39 @@ class Launch:
     env: Mapping[str, str] = field(default_factory=dict)
 
 
-def new_session_id(agent: str) -> str | None:
+def runs_claude(agent: str, client: str | None) -> bool:
+    """Whether a tab of this kind runs Claude Code: a Claude tab, or a local one on
+    offline-ai's settings profile. Such a tab reports OSC 7501, asks for trust, cuts its
+    own worktree and resumes by session id, whatever model answers it."""
+    return agent == CLAUDE or (agent == LOCAL and client == CLAUDE_CLIENT)
+
+
+def speaks_claude(tab: Tab) -> bool:
+    return runs_claude(tab.agent, tab.local_client)
+
+
+def reports_status(tab: Tab) -> bool:
+    """Whether the tab's tool reports its state with OSC 7501. OpenCode and Aider do
+    not, so `quiet.py` stands in for them."""
+    return tab.agent != LOCAL or tab.local_client == CLAUDE_CLIENT
+
+
+def trust_agent(agent: str, client: str | None) -> str:
+    """Whose trust record says whether this kind of tab will ask before starting."""
+    return CLAUDE if runs_claude(agent, client) else agent
+
+
+def cuts_worktree(agent: str, client: str | None) -> bool:
+    """Whether the tab's tool can start in a new worktree of its own. OpenCode and Aider
+    cannot: a local tab on either runs in the folder itself."""
+    return agent != LOCAL or client == CLAUDE_CLIENT
+
+
+def new_session_id(agent: str, client: str | None = None) -> str | None:
     """The session id a new tab fixes before its agent starts, so it can resume it and
-    read its folder back. Codex chooses its own, found later from its rollout."""
-    return str(uuid.uuid4()) if agent == CLAUDE else None
+    read its folder back. Codex chooses its own, found later from its rollout; OpenCode
+    and Aider are not resumed (`local_launch`)."""
+    return str(uuid.uuid4()) if runs_claude(agent, client) else None
 
 
 def claude_transcript(claude_home: Path, session_id: str) -> Path | None:
@@ -119,18 +163,29 @@ def tab_tree(tab: Tab) -> Path:
     return Path(tab.cwd) if tab.cwd else Path(tab.project_path)
 
 
+def claude_command(tab: Tab, settings: Settings) -> list[str]:
+    """Claude Code, and for a local tab the settings profile that points it at the
+    router. The profile sets only Claude Code's own environment, so its transcripts,
+    trust and resume are those of any Claude session."""
+    if tab.agent == LOCAL:
+        profile = settings.local_clients_dir / CLAUDE_PROFILE
+        return [settings.claude_command, "--settings", str(profile)]
+    return [settings.claude_command]
+
+
 def claude_launch(tab: Tab, settings: Settings, prompt: str | None = None) -> Launch:
     """Resume the tab's session if it has one, otherwise start it. Claude names a new
     worktree itself, as it does from any terminal. `prompt`, if given, is the resumed
     session's next message; a session not yet begun has nothing to go on with."""
+    command = claude_command(tab, settings)
     session_id = tab.session_id or str(uuid.uuid4())
     if claude_session_exists(settings.claude_home, session_id):
         # `-w` would be taken as a request for a checkout, so resume from inside it.
         tree = tab.cwd or claude_session_tree(settings.claude_home, session_id)
         cwd = tree if tree and Path(tree).is_dir() else tab.project_path
-        argv = [settings.claude_command, "--resume", session_id]
+        argv = [*command, "--resume", session_id]
         return Launch(cwd, [*argv, prompt] if prompt else argv, resumes=True)
-    args = [settings.claude_command, "--session-id", session_id]
+    args = [*command, "--session-id", session_id]
     if tab.cwd and Path(tab.cwd).is_dir():
         # Its tree exists already: a PR's, or one a tab closed before its first message.
         return Launch(tab.cwd, args)
@@ -148,7 +203,7 @@ def claude_trust_launch(tab: Tab, settings: Settings) -> Launch:
     of its fullscreen renderer, starts the machine's next launch on the classic renderer
     -- the real start this one makes way for -- and turns fullscreen off for good after
     repeated ones."""
-    return Launch(tab.project_path, [settings.claude_command], env=CLASSIC_RENDERER)
+    return Launch(tab.project_path, claude_command(tab, settings), env=CLASSIC_RENDERER)
 
 
 def codex_launch(tab: Tab, settings: Settings) -> Launch:
@@ -162,10 +217,52 @@ def codex_launch(tab: Tab, settings: Settings) -> Launch:
     return Launch(tab.project_path, args, makes_worktree=tab.worktree)
 
 
+def command_line(line: str) -> list[str]:
+    """A command line as typed at a Windows prompt, split into its arguments: spaces
+    separate them, and double quotes keep a path with spaces whole."""
+    try:
+        parts = shlex.split(line, posix=False)
+    except ValueError:
+        parts = line.split()
+    return [part[1:-1] if len(part) > 1 and part[0] == part[-1] == '"' else part for part in parts]
+
+
+def _if_present(flag: str, path: Path) -> list[str]:
+    """`flag path`, when offline-ai has put that config there. Without it the tool reads
+    its own config from its usual place, where offline-ai's installer copies one."""
+    return [flag, str(path)] if path.is_file() else []
+
+
+def local_launch(tab: Tab, settings: Settings, prompt: str | None = None) -> Launch:
+    """A local tab's start. Claude Code with the profile resumes like a Claude tab.
+    OpenCode and Aider start afresh each time: both continue "the last session" of a
+    folder (`--continue`, `--restore-chat-history`) rather than one named, so two tabs in
+    one project would trade conversations."""
+    client = tab.local_client or CLAUDE_CLIENT
+    if client == CLAUDE_CLIENT:
+        return claude_launch(tab, settings, prompt)
+    cwd = tab.cwd if tab.cwd and Path(tab.cwd).is_dir() else tab.project_path
+    configs = settings.local_clients_dir
+    if client == OPENCODE_CLIENT:
+        config = configs / OPENCODE_CONFIG
+        env = {"OPENCODE_CONFIG": str(config)} if config.is_file() else {}
+        return Launch(cwd, [settings.opencode_command], env=env)
+    if client == AIDER_CLIENT:
+        argv = [
+            settings.aider_command,
+            *_if_present("--config", configs / AIDER_CONFIG),
+            *_if_present("--model-metadata-file", configs / AIDER_METADATA),
+        ]
+        return Launch(cwd, argv)
+    return Launch(cwd, command_line(client))
+
+
 def launch_for(tab: Tab, settings: Settings, prompt: str | None = None) -> Launch:
-    """The start for this tab's agent. Only Claude takes a `prompt`."""
+    """The start for this tab's agent. Only Claude Code takes a `prompt`."""
     if tab.agent == CLAUDE:
         return claude_launch(tab, settings, prompt)
+    if tab.agent == LOCAL:
+        return local_launch(tab, settings, prompt)
     return codex_launch(tab, settings)
 
 

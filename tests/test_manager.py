@@ -14,6 +14,7 @@ from agent_terminal import close_guard
 from agent_terminal import manager as module
 from agent_terminal.attention import FINISHED, NEEDS_INPUT, NO_ATTENTION
 from agent_terminal.desktop import Desktop, is_web_url
+from agent_terminal.local_models import ModelsHealth
 from agent_terminal.manager import TabManager, switch_view
 from agent_terminal.prompts import claude_transcript_dir
 from agent_terminal.pty_session import SpawnError
@@ -214,6 +215,41 @@ async def test_create_starts_powershell_in_the_project(rig):
     assert rig.processes[0].command().startswith("& 'claude' '--session-id'")
     assert tab["status"] == "starting"
     assert rig.state()["active_id"] == tab["id"]
+
+
+def answered_by(name: str):
+    """Stand-in models, answered by the backend the router calls `name`."""
+    return lambda _settings: ModelsHealth(True, backend=name)
+
+
+@run
+async def test_a_local_tab_runs_claude_code_on_offline_ais_profile(rig):
+    rig.manager.runner._models = answered_by("main")
+    await rig.hello()
+    tab = await rig.create(agent="local")
+    assert tab["agent"] == "local"
+    assert tab["local_client"] == "claude"
+    assert tab["session_id"]
+    assert tab["backend"] == "main"
+    profile = rig.settings.local_clients_dir / "claude-code" / "settings.json"
+    expected = f"& 'claude' '--settings' '{profile}' '--session-id' '{tab['session_id']}';"
+    assert rig.processes[0].command().startswith(expected)
+
+
+@run
+async def test_a_local_tab_keeps_its_tool_and_cuts_no_worktree_it_cannot(rig):
+    rig.make_repository()
+    rig.settings.local_client = "opencode"
+    rig.manager.runner._models = answered_by("fallback")
+    await rig.hello()
+    tab = await rig.create(agent="local", worktree=True)
+    assert tab["local_client"] == "opencode"
+    assert tab["worktree"] is False
+    assert tab["session_id"] is None
+    assert rig.processes[0].command().startswith("& 'opencode';")
+    rig.settings.local_client = "aider"
+    # The tab opened on OpenCode, and stays on it whatever the setting says now.
+    assert rig.manager.runner.live[tab["id"]].tab.local_client == "opencode"
 
 
 @run
@@ -823,6 +859,112 @@ async def test_restore_brings_back_every_tab_and_the_active_one(rig):
     assert rig.tabs()[1]["attention"] == NEEDS_INPUT
     assert rig.state()["active_id"] == "b"
     assert len(rig.processes) == 2
+
+
+def manager_lines(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == module.log.name]
+
+
+def test_describe_tab_names_its_id_project_and_title():
+    tab = make_saved_tab("p", id="a1", project="d2-trader", title="Rune values")
+    assert module.describe_tab(tab) == "a1 (d2-trader, 'Rune values')"
+
+
+def test_describe_tab_says_untitled_for_a_tab_with_no_title():
+    assert module.describe_tab(make_saved_tab("p", id="a1")) == "a1 (repo, 'untitled')"
+
+
+@run
+async def test_every_restored_tab_is_logged_by_name(rig, caplog):
+    path = str(rig.repo)
+    tabs = [
+        make_saved_tab(path, id="a", title="First"),
+        make_saved_tab(path, id="b", project="d2-trader"),
+    ]
+    save_snapshot(rig.settings.state_file, Snapshot(tabs=tabs, active_id="a"))
+    with caplog.at_level(logging.INFO, logger=module.log.name):
+        await rig.hello()
+    said = manager_lines(caplog)
+    assert f"restoring 2 tabs from {rig.settings.state_file}" in said
+    assert "restoring tab a (repo, 'First')" in said
+    assert "restoring tab b (d2-trader, 'untitled')" in said
+
+
+@run
+async def test_a_restore_with_no_saved_file_logs_no_tabs(rig, caplog):
+    with caplog.at_level(logging.INFO, logger=module.log.name):
+        await rig.hello()
+    said = manager_lines(caplog)
+    assert f"restoring 0 tabs from {rig.settings.state_file}" in said
+    assert not [line for line in said if line.startswith("restoring tab ")]
+
+
+@run
+async def test_closing_a_tab_logs_it_by_name(rig, caplog):
+    await rig.hello()
+    tab = await rig.create()
+    with caplog.at_level(logging.INFO, logger=module.log.name):
+        await rig.manager.handle({"type": "close", "id": tab["id"]})
+    closes = [line for line in manager_lines(caplog) if line.startswith("closing tab")]
+    assert closes == [f"closing tab {tab['id']} (repo, 'untitled')"]
+
+
+@run
+async def test_closing_a_group_logs_each_of_its_tabs(rig, caplog):
+    await rig.hello()
+    first = await rig.create()
+    second = await rig.create()
+    other = await rig.create(rig.plain)
+    with caplog.at_level(logging.INFO, logger=module.log.name):
+        await rig.manager.handle({"type": "close_group", "path": first["project_path"]})
+    closes = [line for line in manager_lines(caplog) if line.startswith("closing tab")]
+    assert closes == [
+        f"closing tab {first['id']} (repo, 'untitled')",
+        f"closing tab {second['id']} (repo, 'untitled')",
+    ]
+    assert other["id"] not in " ".join(closes)
+
+
+@run
+async def test_a_close_of_a_tab_already_gone_logs_no_close(rig, caplog):
+    await rig.hello()
+    with caplog.at_level(logging.INFO, logger=module.log.name):
+        await rig.manager.handle({"type": "close", "id": "absent"})
+    assert not [line for line in manager_lines(caplog) if line.startswith("closing tab")]
+
+
+@run
+async def test_a_clean_exit_logs_why_its_tab_closed(rig, caplog):
+    await rig.hello()
+    tab = await rig.create()
+    with caplog.at_level(logging.INFO, logger=module.log.name):
+        rig.manager._on_clean_exit(tab["id"])
+        await asyncio.sleep(0)
+    said = manager_lines(caplog)
+    why = f"tab {tab['id']}: its agent exited cleanly, so the tab closes"
+    close = f"closing tab {tab['id']} (repo, 'untitled')"
+    assert why in said
+    assert close in said
+    assert said.index(why) < said.index(close)
+
+
+@run
+async def test_shutdown_logs_the_tabs_it_saved(rig, caplog):
+    await rig.hello()
+    first = await rig.create()
+    second = await rig.create()
+    with caplog.at_level(logging.INFO, logger=module.log.name):
+        await rig.manager.shutdown()
+    expected = f"saved 2 tabs at shutdown: {first['id']}, {second['id']}"
+    assert expected in manager_lines(caplog)
+
+
+@run
+async def test_shutdown_with_no_tabs_logs_none_saved(rig, caplog):
+    await rig.hello()
+    with caplog.at_level(logging.INFO, logger=module.log.name):
+        await rig.manager.shutdown()
+    assert "saved 0 tabs at shutdown: none" in manager_lines(caplog)
 
 
 @run

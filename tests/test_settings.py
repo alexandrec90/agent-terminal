@@ -27,6 +27,34 @@ def test_tabs_sleep_after_a_quarter_of_an_hour_by_default(monkeypatch):
     assert Settings().sleep_after_seconds == 15 * 60
 
 
+def test_local_tabs_default_to_offline_ais_store_and_router(monkeypatch):
+    for name in (
+        "OFFLINE_AI_HOME",
+        "AGENT_TERMINAL_LOCAL_CLIENTS_DIR",
+        "AGENT_TERMINAL_LOCAL_CLIENT",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("AGENT_TERMINAL_LOCAL_ROUTER_URL", raising=False)
+    settings = Settings()
+    assert settings.local_clients_dir == Path("C:/offline-ai") / "clients"
+    assert settings.local_client == "claude"
+    assert settings.local_router_url == "http://127.0.0.1:8090"
+    assert settings.local_endpoint == "chat"
+
+
+def test_a_moved_offline_ai_store_moves_its_clients_too(monkeypatch, tmp_path):
+    monkeypatch.setenv("OFFLINE_AI_HOME", str(tmp_path))
+    assert module.default_local_clients_dir() == tmp_path / "clients"
+
+
+def test_the_local_tool_is_chosen_in_the_environment(monkeypatch):
+    monkeypatch.setenv("AGENT_TERMINAL_LOCAL_CLIENT", "opencode")
+    monkeypatch.setenv("AGENT_TERMINAL_LOCAL_ROUTER_URL", "http://127.0.0.1:9999")
+    settings = Settings()
+    assert settings.local_client == "opencode"
+    assert settings.local_router_url == "http://127.0.0.1:9999"
+
+
 def test_environment_overrides(monkeypatch, tmp_path):
     monkeypatch.setenv("AGENT_TERMINAL_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("AGENT_TERMINAL_CLAUDE_COMMAND", "fake")

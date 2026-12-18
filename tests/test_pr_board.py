@@ -10,7 +10,9 @@ import pytest
 
 from agent_terminal.gitinfo import main_checkout
 from agent_terminal.pr_board import (
+    UNANSWERED,
     BoardLinks,
+    GhAsker,
     OpenPrompt,
     PrBoard,
     TabFacts,
@@ -23,6 +25,44 @@ from agent_terminal.prompts import Prompt, claude_transcript_dir
 from agent_terminal.prs import Gh, GhError, GhMissing, PullRequest
 from agent_terminal.settings import Settings
 from agent_terminal.store import Tab
+
+
+def test_gh_asker_returns_what_the_call_did():
+    async def go() -> Any:
+        return await GhAsker(asyncio.get_running_loop()).ask(lambda x: x * 2, 21)
+
+    assert asyncio.run(go()) == 42
+
+
+def test_gh_asker_complains_once_per_message_and_keeps_asking(caplog):
+    calls: list[str] = []
+
+    def fails(where: str) -> None:
+        calls.append(where)
+        raise GhError("rate limited")
+
+    async def go() -> list[Any]:
+        asker = GhAsker(asyncio.get_running_loop())
+        return [await asker.ask(fails, "repo"), await asker.ask(fails, "repo"), asker.missing]
+
+    assert asyncio.run(go()) == [UNANSWERED, UNANSWERED, False]
+    assert calls == ["repo", "repo"]
+    assert caplog.text.count("rate limited") == 1
+
+
+def test_gh_asker_stops_asking_once_gh_is_missing():
+    calls: list[str] = []
+
+    def missing(where: str) -> None:
+        calls.append(where)
+        raise GhMissing("could not run gh")
+
+    async def go() -> list[Any]:
+        asker = GhAsker(asyncio.get_running_loop())
+        return [await asker.ask(missing, "repo"), await asker.ask(missing, "repo"), asker.missing]
+
+    assert asyncio.run(go()) == [UNANSWERED, UNANSWERED, True]
+    assert calls == ["repo"]
 
 
 def make_pr(number: int = 1, head: str = "worktree-a", state: str = "OPEN") -> PullRequest:

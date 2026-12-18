@@ -110,6 +110,32 @@ def find_open_prompts(
     return found
 
 
+class GhAsker:
+    """Runs `gh` calls off the loop, and remembers what went wrong with them."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+        self._complained: set[str] = set()
+        # Set once `gh` could not run at all: nothing is asked again.
+        self.missing = False
+
+    async def ask(self, call: Callable[..., Any], *args: Any) -> Any:
+        """Run `call(*args)` off the loop. A failure is logged once per message and
+        returns `UNANSWERED`, leaving what was last known in place."""
+        if self.missing:
+            return UNANSWERED
+        try:
+            return await self._loop.run_in_executor(None, call, *args)
+        except GhMissing as exc:
+            log.warning("no PRs without gh: %s", exc)
+            self.missing = True
+        except GhError as exc:
+            if str(exc) not in self._complained:
+                self._complained.add(str(exc))
+                log.warning("gh failed for %s: %s", args[0], exc)
+        return UNANSWERED
+
+
 class PrBoard:
     """Keeps the PR picture current. `pr_requests.py` acts on it."""
 
@@ -137,8 +163,7 @@ class PrBoard:
         self._delivery_started = self._delivery_stored = 0
         # Tabs whose agent was asked to land and has not been caught up with since.
         self._landing: set[str] = set()
-        self._complained: set[str] = set()
-        self._gh_missing = False
+        self._ask = GhAsker(loop)
         self._task: asyncio.Task[None] | None = None
 
     # --- what the page is told ---
@@ -325,7 +350,7 @@ class PrBoard:
 
     async def refresh(self, repository: Path | None = None) -> None:
         """Ask GitHub about one repository, or all of them."""
-        if self._gh_missing:
+        if self._ask.missing:
             return
         if repository:
             targets = [repository]
@@ -335,7 +360,7 @@ class PrBoard:
 
         async def one(target: Path) -> None:
             async with limit:
-                open_prs = await self._ask(self._gh.list_open, target)
+                open_prs = await self._ask.ask(self._gh.list_open, target)
                 if open_prs is UNANSWERED:
                     return
                 self._open[target] = open_prs
@@ -360,28 +385,12 @@ class PrBoard:
                 continue
             if any(pr.head == branch for pr in self._open.get(repository, ())):
                 continue
-            found = await self._ask(self._gh.for_branch, repository, branch)
+            found = await self._ask.ask(self._gh.for_branch, repository, branch)
             if found is UNANSWERED:
                 continue
             self._answered.add((repository, branch))
             if found is not None:
                 self._by_branch[(repository, branch)] = found
-
-    async def _ask(self, call: Callable[..., Any], *args: Any) -> Any:
-        """Run a `gh` call off the loop. A failure is logged once per message and returns
-        `UNANSWERED`, leaving what was last known in place."""
-        if self._gh_missing:
-            return UNANSWERED
-        try:
-            return await self._loop.run_in_executor(None, call, *args)
-        except GhMissing as exc:
-            log.warning("no PRs without gh: %s", exc)
-            self._gh_missing = True
-        except GhError as exc:
-            if str(exc) not in self._complained:
-                self._complained.add(str(exc))
-                log.warning("gh failed for %s: %s", args[0], exc)
-        return UNANSWERED
 
     # --- what `PrRequests` needs to know ---
 

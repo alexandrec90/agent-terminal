@@ -9,9 +9,12 @@ from agent_terminal.runner import (
     ClaudeTreeFinder,
     LiveTab,
     RunnerEvents,
+    ScreenWatch,
     TabRunner,
+    judge_screen,
     restore_state,
     state_of,
+    to_loop,
 )
 from agent_terminal.sessions import LocalSessions, Survivor
 from agent_terminal.settings import Settings
@@ -74,6 +77,50 @@ def run(tmp_path: Path, body) -> None:
         await body(Rig(tmp_path, asyncio.get_running_loop()))
 
     asyncio.run(go())
+
+
+def test_judge_screen_logs_the_renderer_once_past_the_trust_screen(tmp_path, caplog):
+    live = LiveTab(tab=make_tab(tmp_path), session=None)
+    watch = ScreenWatch()
+    watch.feed("\x1b[?1049h")
+    live.screen = watch
+    caplog.set_level("INFO", logger="agent_terminal.runner")
+    judge_screen(live, BLOCKED)
+    judge_screen(live, "clear")
+    assert live.screen is watch
+    judge_screen(live, IDLE)
+    assert live.screen is None
+    assert "came up on the fullscreen screen" in caplog.text
+    caplog.clear()
+    judge_screen(live, WORKING)
+    assert caplog.text == ""
+
+
+def test_judge_screen_calls_a_start_without_the_alternate_screen_classic(tmp_path, caplog):
+    live = LiveTab(tab=make_tab(tmp_path), session=None)
+    live.screen = ScreenWatch()
+    caplog.set_level("INFO", logger="agent_terminal.runner")
+    judge_screen(live, IDLE)
+    assert "came up on the classic screen" in caplog.text
+
+
+def test_to_loop_runs_the_callback_on_the_loop():
+    seen: list[int] = []
+
+    async def go() -> None:
+        to_loop(asyncio.get_running_loop(), seen.append, 7)
+        await asyncio.sleep(0)
+
+    asyncio.run(go())
+    assert seen == [7]
+
+
+def test_to_loop_drops_the_callback_once_the_loop_has_closed():
+    loop = asyncio.new_event_loop()
+    loop.close()
+    seen: list[int] = []
+    to_loop(loop, seen.append, 7)
+    assert seen == []
 
 
 def test_add_shows_a_tab_before_its_process_exists(tmp_path):

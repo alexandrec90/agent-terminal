@@ -35,6 +35,11 @@ log = logging.getLogger(__name__)
 RESTORE_GAP_SECONDS = 0.3
 
 
+def describe_tab(tab: Tab) -> str:
+    """One tab as the log names it: enough to tell which it was once it is gone."""
+    return f"{tab.id} ({tab.project}, {tab.title or 'untitled'!r})"
+
+
 def switch_view(tabs: list[Tab], leaving: str | None, arriving: str | None) -> str | None:
     """Move the user's eye from one tab to another, returning the new active id. Both
     count as read: the one arrived at, and the one left, whose turn may have finished
@@ -211,6 +216,9 @@ class TabManager:
         the nearest tab left, the next one first."""
         heir = successor(self._tabs, self._active_id, leaving)
         gone = {tab.id for tab in leaving}
+        for tab in leaving:
+            # The record of a close, to tell a tab that came back from one never closed.
+            log.info("closing tab %s", describe_tab(tab))
         self._tabs = [tab for tab in self._tabs if tab.id not in gone]
         if heir != self._active_id:
             self._active_id = switch_view(self._tabs, None, heir)
@@ -244,6 +252,7 @@ class TabManager:
         self._emit_state()
 
     def _on_clean_exit(self, tab_id: str) -> None:
+        log.info("tab %s: its agent exited cleanly, so the tab closes", tab_id)
         self._loop.create_task(self.handle({"type": "close", "id": tab_id}))
 
     def _emit_state(self) -> None:
@@ -290,6 +299,9 @@ class TabManager:
         and a resumed agent if not. One left asleep stays so, unless it is on screen."""
         snapshot = load_snapshot(self._settings.state_file)
         self._tabs = snapshot.tabs
+        log.info("restoring %d tabs from %s", len(self._tabs), self._settings.state_file)
+        for tab in self._tabs:
+            log.info("restoring tab %s", describe_tab(tab))
         self._ordering.restore(snapshot.group_order)
         self._groups.restore(snapshot.folded, snapshot.hidden, snapshot.kept, self._tabs)
         self._sidebar.value = snapshot.sidebar_width
@@ -333,6 +345,8 @@ class TabManager:
         self.limits.stop()
         await self.runner.find_unfound_sessions()
         self._saver.save_now()
+        saved = ", ".join(tab.id for tab in self._tabs) or "none"
+        log.info("saved %d tabs at shutdown: %s", len(self._tabs), saved)
         if keep_processes:
             self.runner.remember_all()
             await self.sessions.detach()

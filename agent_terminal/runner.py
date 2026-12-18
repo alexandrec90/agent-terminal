@@ -100,6 +100,26 @@ def restore_state(live: LiveTab, state: dict[str, Any]) -> None:
     live.size = (int(state.get("rows", 0)), int(state.get("cols", 0)))
 
 
+def judge_screen(live: LiveTab, state: str) -> None:
+    """Log, once a Claude start first reports itself up, which renderer it came up on.
+    Its trust screen comes first and may be drawn either way, and `clear` is the shell
+    saying Claude has gone, so neither is judged."""
+    watch = live.screen
+    if watch is None or state in (attention.BLOCKED, "clear"):
+        return
+    live.screen = None
+    screen = "fullscreen" if watch.entered else "classic"
+    log.info("claude tab %s came up on the %s screen", live.tab.id, screen)
+
+
+def to_loop(loop: asyncio.AbstractEventLoop, callback: Callable[..., None], *args: Any) -> None:
+    """Hop to the event loop, which may already have stopped during shutdown."""
+    try:
+        loop.call_soon_threadsafe(callback, *args)
+    except RuntimeError:
+        log.debug("event loop closed; dropped %s", callback)
+
+
 @dataclass(frozen=True)
 class RunnerEvents:
     """What the manager hears. All of it arrives on the event loop."""
@@ -172,7 +192,7 @@ class TabRunner:
         session = self._sessions.new(
             tab.id,
             lambda text: self.receive(holder[0], text),
-            lambda code: self._to_loop(self._exited, holder[0], code),
+            lambda code: to_loop(self._loop, self._exited, holder[0], code),
         )
         status = attention.ASLEEP if tab.asleep else attention.STARTING
         holder.append(LiveTab(tab=tab, session=session, status=status))
@@ -196,9 +216,9 @@ class TabRunner:
 
         def on_exit(code: int | None) -> None:
             if holder:
-                self._to_loop(self._exited, holder[0], code)
+                to_loop(self._loop, self._exited, holder[0], code)
             else:
-                early.append(lambda live: self._to_loop(self._exited, live, code))
+                early.append(lambda live: to_loop(self._loop, self._exited, live, code))
 
         session = self._sessions.adopt(survivor, on_output, on_exit)
         live = LiveTab(tab=tab, session=session)
@@ -309,18 +329,11 @@ class TabRunner:
             if live.tab.agent == agents.CODEX and not live.tab.session_id:
                 await self._finder.search(live.tab, live.started_at)
 
-    def _to_loop(self, callback: Callable[..., None], *args: Any) -> None:
-        """Hop to the event loop, which may already have stopped during shutdown."""
-        try:
-            self._loop.call_soon_threadsafe(callback, *args)
-        except RuntimeError:
-            log.debug("event loop closed; dropped %s", callback)
-
     def receive(self, live: LiveTab, text: str) -> None:
         """Take a chunk of output, on the reader thread or the loop. The session has
         already answered any status query in it."""
         payloads = live.scanner.feed(text)
-        self._to_loop(self._deliver, live, text, payloads)
+        to_loop(self._loop, self._deliver, live, text, payloads)
 
     def _deliver(self, live: LiveTab, text: str, payloads: list[str]) -> None:
         if self.live.get(live.tab.id) is not live:
@@ -339,7 +352,7 @@ class TabRunner:
         before = (live.status, tab.attention, tab.parked, tab.title, live.awaiting_trust)
         state = attention.parse_program_state(payload)
         if state is not None:
-            self._judge_screen(live, state)
+            judge_screen(live, state)
             live.used_at = time.monotonic()
             current = Presence(live.status, tab.attention, tab.parked)
             updated = attention.advance(current, state, user_engaged=live.user_engaged)
@@ -361,17 +374,6 @@ class TabRunner:
         if changed and live.user_engaged:
             tab.updated_at = time.time()
         return changed
-
-    def _judge_screen(self, live: LiveTab, state: str) -> None:
-        """Log, once a Claude start first reports itself up, which renderer it came up on.
-        Its trust screen comes first and may be drawn either way, and `clear` is the shell
-        saying Claude has gone, so neither is judged."""
-        watch = live.screen
-        if watch is None or state in (attention.BLOCKED, "clear"):
-            return
-        live.screen = None
-        screen = "fullscreen" if watch.entered else "classic"
-        log.info("claude tab %s came up on the %s screen", live.tab.id, screen)
 
     def _past_trust(self, live: LiveTab, state: str) -> None:
         """The first state after the trust screen answers it: `clear` if it was declined,

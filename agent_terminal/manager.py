@@ -167,7 +167,9 @@ class TabManager:
         waited = message.get("start_wait_ms")
         if isinstance(waited, int):  # read by `checks/page_link.py`
             log.info("new session from a group: Start was ready after %d ms", waited)
-        wanted = bool(message.get("worktree"))
+        # A local tab keeps the tool it opened with, whatever the setting becomes.
+        client = folders.client_for(self._settings, agent)
+        wanted = bool(message.get("worktree")) and agents.cuts_worktree(agent, client)
         can_cut = await self._loop.run_in_executor(None, folders.can_cut_worktree, folder)
         worktree = wanted and can_cut
         # A worktree is the repository's, whichever of its folders the user chose: that
@@ -180,7 +182,8 @@ class TabManager:
             agent=agent,
             created_at=time.time(),
             worktree=worktree,
-            session_id=agents.new_session_id(agent),
+            session_id=agents.new_session_id(agent, client),
+            local_client=client,
         )
         await self._open(tab)
 
@@ -251,6 +254,7 @@ class TabManager:
                 "status": live[tab.id].status,
                 "awaiting_trust": live[tab.id].awaiting_trust,
                 "limited_until": live[tab.id].limited_until,
+                "backend": live[tab.id].backend,
                 "resumes_after_limit": self._settings.resume_after_limit,
                 **self.board.tab_fields(tab),
             }

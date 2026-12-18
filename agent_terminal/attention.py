@@ -41,6 +41,8 @@ SHELL = "shell"
 EXITED = "exited"
 # No process: ended while idle, to be resumed when the tab is next shown.
 ASLEEP = "asleep"
+# No process: a local tab waiting for its models, which `local_models.py` found down.
+NO_MODELS = "no-models"
 
 STOPPED_ON_USER = frozenset({"blocked", "error", "failed"})
 

@@ -159,6 +159,15 @@ def test_a_codex_tab_or_one_with_no_session_has_none(tmp_path):
     assert rig.sessions.of(rig.tab) == (None, None)
 
 
+def test_a_local_tab_on_claude_code_is_read_like_a_claude_one(tmp_path):
+    rig = Rig(tmp_path)
+    rig.add(record(str(rig.tree), "worktree-a"))
+    rig.tab.agent, rig.tab.local_client = "local", "claude"
+    assert rig.sessions.of(rig.tab)[1] == "worktree-a"
+    rig.tab.local_client = "aider"
+    assert rig.sessions.of(rig.tab) == (None, None)
+
+
 def test_forgetting_a_closed_tabs_session_reads_it_afresh(tmp_path):
     rig = Rig(tmp_path)
     rig.add(record(str(rig.tree), "worktree-a"))

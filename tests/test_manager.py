@@ -14,6 +14,7 @@ from agent_terminal import close_guard
 from agent_terminal import manager as module
 from agent_terminal.attention import FINISHED, NEEDS_INPUT, NO_ATTENTION
 from agent_terminal.desktop import Desktop, is_web_url
+from agent_terminal.local_models import ModelsHealth
 from agent_terminal.manager import TabManager, switch_view
 from agent_terminal.prompts import claude_transcript_dir
 from agent_terminal.pty_session import SpawnError
@@ -207,6 +208,41 @@ async def test_create_starts_powershell_in_the_project(rig):
     assert rig.processes[0].command().startswith("& 'claude' '--session-id'")
     assert tab["status"] == "starting"
     assert rig.state()["active_id"] == tab["id"]
+
+
+def answered_by(name: str):
+    """Stand-in models, answered by the backend the router calls `name`."""
+    return lambda _settings: ModelsHealth(True, backend=name)
+
+
+@run
+async def test_a_local_tab_runs_claude_code_on_offline_ais_profile(rig):
+    rig.manager.runner._models = answered_by("main")
+    await rig.hello()
+    tab = await rig.create(agent="local")
+    assert tab["agent"] == "local"
+    assert tab["local_client"] == "claude"
+    assert tab["session_id"]
+    assert tab["backend"] == "main"
+    profile = rig.settings.local_clients_dir / "claude-code" / "settings.json"
+    expected = f"& 'claude' '--settings' '{profile}' '--session-id' '{tab['session_id']}';"
+    assert rig.processes[0].command().startswith(expected)
+
+
+@run
+async def test_a_local_tab_keeps_its_tool_and_cuts_no_worktree_it_cannot(rig):
+    rig.make_repository()
+    rig.settings.local_client = "opencode"
+    rig.manager.runner._models = answered_by("fallback")
+    await rig.hello()
+    tab = await rig.create(agent="local", worktree=True)
+    assert tab["local_client"] == "opencode"
+    assert tab["worktree"] is False
+    assert tab["session_id"] is None
+    assert rig.processes[0].command().startswith("& 'opencode';")
+    rig.settings.local_client = "aider"
+    # The tab opened on OpenCode, and stays on it whatever the setting says now.
+    assert rig.manager.runner.live[tab["id"]].tab.local_client == "opencode"
 
 
 @run

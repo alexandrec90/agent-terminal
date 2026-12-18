@@ -190,6 +190,15 @@ def test_the_group_order_and_last_update_round_trip(tmp_path):
     assert load_snapshot(path) == snapshot
 
 
+def test_a_local_tabs_tool_round_trips_and_older_tabs_have_none(tmp_path):
+    path = tmp_path / "state.json"
+    snapshot = Snapshot(tabs=[make_tab(agent="local", local_client="opencode")])
+    save_snapshot(path, snapshot)
+    assert load_snapshot(path).tabs[0].local_client == "opencode"
+    old = {key: value for key, value in make_tab().to_dict().items() if key != "local_client"}
+    assert tab_from_dict(old).local_client is None
+
+
 def test_a_file_from_before_group_order_reads_as_none():
     text = json.dumps({"version": SCHEMA_VERSION, "tabs": [make_tab().to_dict()]})
     snapshot = parse_snapshot(text)

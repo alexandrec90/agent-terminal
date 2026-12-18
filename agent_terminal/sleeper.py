@@ -4,7 +4,10 @@ An agent at its prompt holds about half a gigabyte for as long as its tab is ope
 asleep has no process at all: its agent is ended, its screen is left as it was, and its
 session is resumed when the tab is next shown.
 
-Claude tabs only: Codex keeps no record of a running process to check first.
+Claude Code tabs only, local ones on offline-ai's profile included: they resume by
+session id from the same transcripts. Codex keeps no record of a running process to check
+first, and OpenCode and Aider resume no named session (`agents.local_launch`), so asleep
+they would wake to a new one. A waking local tab asks the router again before it starts.
 """
 
 from __future__ import annotations
@@ -40,7 +43,7 @@ class SleeperLinks:
 def is_due(live: LiveTab, now: float, after_seconds: float) -> bool:
     """True if a tab has sat at its prompt long enough, with nothing typed into it."""
     return (
-        live.tab.agent == agents.CLAUDE
+        agents.speaks_claude(live.tab)
         and live.tab.session_id is not None
         and live.status == attention.IDLE
         and not live.drafting

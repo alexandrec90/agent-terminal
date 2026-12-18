@@ -5,8 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from agent_terminal import gitinfo, trust
-from agent_terminal.agents import AGENTS
+from agent_terminal import agents, gitinfo, trust
 from agent_terminal.settings import Settings
 
 
@@ -51,5 +50,20 @@ def describe_folder(settings: Settings, requested: object) -> dict[str, Any]:
         "name": display_name(folder),
         "is_git": gitinfo.git_dir(folder) is not None,
         "has_commits": can_cut_worktree(folder),
-        "trusted": {agent: trust.is_trusted(settings, agent, scope) for agent in AGENTS},
+        "trusted": {agent: is_trusted(settings, agent, scope) for agent in agents.AGENTS},
+        # Each kind of tab's own say: a local one on OpenCode or Aider makes none.
+        "worktree_agents": [
+            agent for agent in agents.AGENTS if agents.cuts_worktree(agent, client_for(settings, agent))
+        ],
     }
+
+
+def client_for(settings: Settings, agent: str) -> str | None:
+    """The local tool a new tab of `agent` would run: the setting, for a local one."""
+    return settings.local_client if agent == agents.LOCAL else None
+
+
+def is_trusted(settings: Settings, agent: str, scope: Path) -> bool:
+    """Whether a new tab of `agent` would start in `scope` without asking."""
+    asks = agents.trust_agent(agent, client_for(settings, agent))
+    return trust.is_trusted(settings, asks, scope)

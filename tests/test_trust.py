@@ -109,3 +109,9 @@ def test_is_trusted_asks_the_chosen_agent(tmp_path):
     settings = Settings(claude_config_file=config, codex_home=tmp_path)
     assert is_trusted(settings, "claude", tmp_path)
     assert not is_trusted(settings, "codex", tmp_path)
+
+
+def test_a_local_tool_that_never_asks_is_always_trusted(tmp_path):
+    # OpenCode and Aider keep no trust record; a local tab on Claude Code asks as "claude".
+    settings = Settings(claude_config_file=tmp_path / "none.json", codex_home=tmp_path)
+    assert is_trusted(settings, "local", tmp_path)

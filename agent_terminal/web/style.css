@@ -685,6 +685,16 @@ button {
   animation: spin 1s linear infinite;
 }
 
+/* Your own models rather than Anthropic's: its meta line says "local" in its own color. */
+.tab.local .tab-meta {
+  color: var(--merged);
+}
+
+/* Waiting for its models: no process yet, and nothing the user can answer. */
+.tab.no-models:not(.attention) .tab-title {
+  color: var(--muted);
+}
+
 /* No process behind it. The moon says so; the dimmed title keeps awake tabs standing out. */
 .tab.asleep:not(.attention) .tab-title {
   color: var(--muted);

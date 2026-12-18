@@ -83,7 +83,10 @@ def codex_trusted(codex_home: Path, folder: Path) -> bool:
 
 
 def is_trusted(settings: Settings, agent: str, folder: Path) -> bool:
-    """Whether `agent` will start in `folder` without asking."""
+    """Whether `agent` will start in `folder` without asking. A local tab on Claude Code
+    is asked about as `claude` (`agents.trust_agent`); OpenCode and Aider never ask."""
     if agent == "claude":
         return claude_trusted(settings.claude_config_file, folder)
-    return codex_trusted(settings.codex_home, folder)
+    if agent == "codex":
+        return codex_trusted(settings.codex_home, folder)
+    return True

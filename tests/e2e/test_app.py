@@ -1404,7 +1404,7 @@ def test_the_past_sessions_offered_are_the_chosen_providers(tmp_path):
         await window.click('[data-project="alpha"] .group-add')
         row = "!!document.querySelector('.past-session[data-session=\"claude-session\"]')"
         await window.wait(row, "the Claude session, Claude being chosen")
-        choose = "document.querySelector('input[name=\"agent\"][value=\"{}\"]').click()"
+        choose = 'document.querySelector(\'input[name="agent"][value="{}"]\').click()'
         note = "document.querySelector('#resume-list .past-note')?.textContent"
         await window.js(choose.format("codex"))
         assert await window.js(row) is False

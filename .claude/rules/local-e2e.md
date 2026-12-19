@@ -65,7 +65,9 @@ every fire, idle or not, in a detached tree at origin's tip, once per tip, with
 `DEVKIT_DEPLOY=1` and the machine's Python (`deploy_merged.py` in devkit). So the script
 is stdlib-only or hands itself to the project's toolchain, does nothing when what is
 installed is already that tip, and is safe while someone is using the PC. Exit non-zero
-for a failed install; it is retried an hour on, and this tier is where it shows red.
+for a failed install; it is retried an hour on, and a red one sends this project's
+fixer, which installs it over SSH as an administrator where it needs one: the job never
+runs merged code elevated.
 
 **What a program crashes on in use goes in `scripts/health.py`, not in a test.** A
 crash in use breaks no test, so nothing sent a fixer at it. The same job runs this
@@ -102,7 +104,7 @@ never from the code you are about to change:
 | `[measure.<name>]` | the pass condition, as numbers: `max`, `min`, `below`, `above` |
 | `on` | the hostname, when only one machine can measure it; above the first `[measure]` table, like every key but the bounds |
 | `owner_switch` | for what the owner may switch off on purpose: commands printing `on = 0` while it is off, `on = 1` while on; off, the check is neither measured nor red |
-| `case` | for a symptom only the owner's own use brings about: the `[measure.<name>]`, bounded by `min`, that counts it. While that count alone is short, the check waits, red only once the symptom shows or two weeks pass |
+| `case` | for a symptom only the owner's own use brings about: the `[measure.<name>]`, bounded by `min`, that counts it. While that count alone is short, the check waits, red only once the symptom shows or two weeks pass. Any other bound that is short is red at once, so put no `min` on a second count of the same use |
 
 The same job hands each new or edited check to a checker session (devkit's
 `scripts/acceptance.py`). That session sees only the request and the check, measures it,

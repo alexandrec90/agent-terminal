@@ -322,12 +322,41 @@ class TestKinds:
         assert not agents.reports_status(local_tab(tmp_path, "opencode"))
         assert not agents.reports_status(local_tab(tmp_path, "aider"))
 
-    def test_only_local_tools_but_claude_code_cut_no_worktree(self):
-        assert agents.cuts_worktree(CLAUDE, None)
-        assert agents.cuts_worktree(CODEX, None)
-        assert agents.cuts_worktree(LOCAL, CLAUDE_CLIENT)
-        assert not agents.cuts_worktree(LOCAL, "opencode")
-        assert not agents.cuts_worktree(LOCAL, "aider")
+    @pytest.mark.parametrize("client", ["opencode", "aider", "my-tool --x"])
+    def test_the_app_cuts_the_worktree_a_local_tool_cannot(self, tmp_path, client):
+        assert agents.app_cuts_worktree(local_tab(tmp_path, client, worktree=True))
+        # Not without asking for one, and not twice.
+        assert not agents.app_cuts_worktree(local_tab(tmp_path, client))
+        cut = local_tab(tmp_path, client, worktree=True, cwd=str(tmp_path))
+        assert not agents.app_cuts_worktree(cut)
+
+    def test_a_cut_tree_since_removed_is_cut_afresh(self, tmp_path):
+        gone = local_tab(tmp_path, "aider", worktree=True, cwd=str(tmp_path / "gone"))
+        assert agents.app_cuts_worktree(gone)
+
+    @pytest.mark.parametrize(
+        "tab",
+        [
+            Tab(id="c", project="p", project_path="/p", agent=CLAUDE, created_at=0, worktree=True),
+            Tab(id="x", project="p", project_path="/p", agent=CODEX, created_at=0, worktree=True),
+            Tab(
+                id="l",
+                project="p",
+                project_path="/p",
+                agent=LOCAL,
+                created_at=0,
+                worktree=True,
+                local_client=CLAUDE_CLIENT,
+            ),
+        ],
+    )
+    def test_claude_code_and_codex_cut_their_own(self, tab):
+        assert not agents.app_cuts_worktree(tab)
+
+    def test_each_local_worktree_has_a_name_of_its_own(self):
+        first = agents.local_worktree_name()
+        assert first.startswith("local-")
+        assert first != agents.local_worktree_name()
 
     def test_local_is_a_kind_of_tab(self):
         assert LOCAL in agents.AGENTS
@@ -396,10 +425,39 @@ class TestLocalLaunch:
     def test_aider_without_them_reads_its_own(self, tmp_path, settings, clients):
         assert agents.launch_for(local_tab(tmp_path, "aider"), settings).argv == ["aider"]
 
-    def test_tools_but_claude_code_start_afresh_in_the_tabs_folder(self, tmp_path, settings):
-        tab = local_tab(tmp_path, "aider", session_id="old", cwd=str(tmp_path))
+    def test_tools_but_claude_code_start_afresh_in_a_shared_folder(
+        self, tmp_path, settings, clients
+    ):
+        # Both resume "the folder's last session": in a shared one that is anyone's.
+        tab = local_tab(tmp_path, "aider", cwd=str(tmp_path), updated_at=5.0)
         launch = agents.launch_for(tab, settings, "continue")
         assert launch == agents.Launch(str(tmp_path), ["aider"])
+
+    def test_aider_resumes_its_own_worktrees_conversation(self, tmp_path, settings, clients):
+        tab = local_tab(tmp_path, "aider", worktree=True, cwd=str(tmp_path), updated_at=5.0)
+        launch = agents.launch_for(tab, settings)
+        assert launch == agents.Launch(
+            str(tmp_path), ["aider", "--restore-chat-history"], resumes=True
+        )
+
+    def test_opencode_resumes_its_own_worktrees_conversation(self, tmp_path, settings, clients):
+        tab = local_tab(tmp_path, "opencode", worktree=True, cwd=str(tmp_path), updated_at=5.0)
+        launch = agents.launch_for(tab, settings)
+        assert launch.argv == ["opencode", "--continue"]
+        assert launch.resumes
+
+    def test_a_worktree_where_nothing_was_sent_starts_afresh(self, tmp_path, settings, clients):
+        tab = local_tab(tmp_path, "opencode", worktree=True, cwd=str(tmp_path))
+        assert agents.launch_for(tab, settings).argv == ["opencode"]
+
+    def test_a_removed_worktree_has_nothing_to_resume(self, tmp_path, settings):
+        gone = str(tmp_path / "gone")
+        tab = local_tab(tmp_path, "aider", worktree=True, cwd=gone, updated_at=5.0)
+        assert not agents.continues_in_its_tree(tab)
+
+    def test_another_command_is_never_given_a_resume_flag(self, tmp_path, settings):
+        tab = local_tab(tmp_path, "tool", worktree=True, cwd=str(tmp_path), updated_at=5.0)
+        assert agents.launch_for(tab, settings).argv == ["tool"]
 
     def test_a_folder_gone_falls_back_to_the_project(self, tmp_path, settings):
         tab = local_tab(tmp_path, "opencode", cwd=str(tmp_path / "gone"))

@@ -115,6 +115,11 @@ class Settings(BaseSettings):
         return self.data_dir / "state.json"
 
     @property
+    def local_sessions_file(self) -> Path:
+        """The Claude Code sessions local tabs started (`local_sessions.py`)."""
+        return self.data_dir / "local-sessions.json"
+
+    @property
     def log_file(self) -> Path:
         return self.data_dir / "agent-terminal.log"
 

@@ -20,7 +20,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from agent_terminal import agents, gitinfo, shipping
+from agent_terminal import agents, gitinfo, local_sessions, shipping
 from agent_terminal.codex_sessions import recent_rollouts
 from agent_terminal.folders import display_name, resolve_folder
 from agent_terminal.own_prs import DISPATCHED_PREFIXES
@@ -51,6 +51,8 @@ class PastSession:
     tree: Path
     last_active: float
     title: str = ""
+    # A Claude Code session a local tab started reopens as one (`local_sessions.py`).
+    local_client: str | None = None
 
 
 # --- the folders and the sessions in them ---
@@ -67,16 +69,25 @@ def scope_trees(folder: Path) -> list[Path]:
     return [tree for tree in found if tree.is_dir()]
 
 
-def claude_sessions(claude_home: Path, tree: Path) -> list[PastSession]:
-    """Every Claude session begun in `tree`, untitled: a title costs a read."""
+def claude_sessions(
+    claude_home: Path, tree: Path, local: dict[str, str] | None = None
+) -> list[PastSession]:
+    """Every Claude Code session begun in `tree`, untitled: a title costs a read. One a
+    local tab started (`local`, from `local_sessions.load`) stays local."""
     found = []
     for path in claude_transcript_dir(claude_home, tree).glob("*.jsonl"):
         try:
             stamp = path.stat().st_mtime
         except OSError:
             continue
-        found.append(PastSession(agents.CLAUDE, path.stem, tree, stamp))
+        agent, client = local_sessions.kind_of(local or {}, path.stem)
+        found.append(PastSession(agent, path.stem, tree, stamp, local_client=client))
     return found
+
+
+def _claude_code(session: PastSession) -> bool:
+    """Whether Claude Code wrote the session's transcript, on whichever models."""
+    return agents.runs_claude(session.agent, session.local_client)
 
 
 def codex_sessions(codex_home: Path, trees: list[Path], now: float) -> list[PastSession]:
@@ -158,7 +169,7 @@ def is_dispatched(transcript: Path) -> bool:
 
 
 def _user_started(settings: Settings, session: PastSession) -> bool:
-    if session.agent != agents.CLAUDE:
+    if not _claude_code(session):
         return True  # no Codex fixer session has been seen to tell one apart by
     directory = claude_transcript_dir(settings.claude_home, session.tree)
     return not is_dispatched(directory / f"{session.session_id}.jsonl")
@@ -171,7 +182,8 @@ def list_sessions(
     newest first, titled. A fixer the fix pass dispatched is not offered.
     Codex states no title that this app has seen a real session give, so it has none."""
     trees = scope_trees(folder)
-    found = [s for tree in trees for s in claude_sessions(settings.claude_home, tree)]
+    local = local_sessions.load(settings.local_sessions_file)
+    found = [s for tree in trees for s in claude_sessions(settings.claude_home, tree, local)]
     found += codex_sessions(settings.codex_home, trees, time.time() if now is None else now)
     unopened = [s for s in found if s.session_id not in open_ids]
     ordered = sorted(unopened, key=lambda s: s.last_active, reverse=True)
@@ -183,7 +195,7 @@ def list_sessions(
 
 def session_title(settings: Settings, session: PastSession) -> str:
     """What the dialog calls a session."""
-    if session.agent != agents.CLAUDE:
+    if not _claude_code(session):
         return ""
     directory = claude_transcript_dir(settings.claude_home, session.tree)
     return claude_title(directory / f"{session.session_id}.jsonl")
@@ -255,6 +267,7 @@ def tab_for(session: PastSession, folder: Path) -> Tab:
         session_id=session.session_id,
         cwd=str(session.tree),
         title=session.title,
+        local_client=session.local_client,
     )
 
 

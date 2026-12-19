@@ -36,9 +36,8 @@ class SessionBranch:
     cwd: str
 
 
-def last_branch(lines: Iterable[str]) -> SessionBranch | None:
-    """The last branch other than the trunk that these transcript lines were on."""
-    found = None
+def _places(lines: Iterable[str]) -> Iterable[SessionBranch]:
+    """Each record's branch and folder, in order. The branch may be empty."""
     for line in lines:
         # Most of a transcript is not a record with a branch, and parsing it all is slow.
         if '"gitBranch"' not in line:
@@ -48,10 +47,24 @@ def last_branch(lines: Iterable[str]) -> SessionBranch | None:
             branch, cwd = record["gitBranch"], record["cwd"]
         except (ValueError, KeyError, TypeError):
             continue
-        if not (isinstance(branch, str) and isinstance(cwd, str)):
-            continue
-        if branch and cwd and branch not in TRUNK_BRANCHES:
-            found = SessionBranch(branch, cwd)
+        if isinstance(branch, str) and isinstance(cwd, str) and cwd:
+            yield SessionBranch(branch, cwd)
+
+
+def last_branch(lines: Iterable[str]) -> SessionBranch | None:
+    """The last branch other than the trunk that these transcript lines were on."""
+    found = None
+    for place in _places(lines):
+        if place.branch and place.branch not in TRUNK_BRANCHES:
+            found = place
+    return found
+
+
+def last_folder(lines: Iterable[str]) -> str | None:
+    """The folder the last of these transcript lines was written in, on any branch."""
+    found = None
+    for place in _places(lines):
+        found = place.cwd
     return found
 
 
@@ -60,6 +73,7 @@ class _Reading:
     path: Path
     offset: int = 0
     found: SessionBranch | None = None
+    folder: str | None = None
 
 
 class SessionBranches:
@@ -73,14 +87,25 @@ class SessionBranches:
 
     def of(self, tab: Tab) -> tuple[Path | None, str | None]:
         """The repository and branch the tab's session was last on, if it was on one."""
-        if not agents.speaks_claude(tab) or not tab.session_id:
-            return None, None
-        with self._lock:
-            found = self._read(tab.session_id)
+        reading = self._reading(tab)
+        found = reading.found if reading else None
         if found is None:
             return None, None
         # A reaped worktree's folder is gone, but it lay inside its repository's.
         return gitinfo.main_checkout(Path(found.cwd)), found.branch
+
+    def folder(self, tab: Tab) -> Path | None:
+        """The folder the tab's session last worked in. Not the tab's own when the
+        harness reaped that worktree after a land, and the session carried on from the
+        checkout it hung off."""
+        reading = self._reading(tab)
+        return Path(reading.folder) if reading and reading.folder else None
+
+    def _reading(self, tab: Tab) -> _Reading | None:
+        if not agents.speaks_claude(tab) or not tab.session_id:
+            return None
+        with self._lock:
+            return self._read(tab.session_id)
 
     def forget_others(self, session_ids: set[str]) -> None:
         """Stop keeping what was read for sessions no tab holds any more."""
@@ -88,7 +113,7 @@ class SessionBranches:
             for session_id in self._readings.keys() - session_ids:
                 del self._readings[session_id]
 
-    def _read(self, session_id: str) -> SessionBranch | None:
+    def _read(self, session_id: str) -> _Reading | None:
         reading = self._readings.get(session_id)
         if reading is None:
             path = agents.claude_transcript(self._home, session_id)
@@ -99,7 +124,7 @@ class SessionBranches:
             with reading.path.open("rb") as handle:
                 if handle.seek(0, os.SEEK_END) < reading.offset:
                     # Not the file that was read before: read it afresh.
-                    reading.offset, reading.found = 0, None
+                    reading.offset, reading.found, reading.folder = 0, None, None
                 handle.seek(reading.offset)
                 added = handle.read()
         except OSError:
@@ -109,7 +134,7 @@ class SessionBranches:
         # A line still being written is read once it is whole.
         whole = added[: added.rfind(b"\n") + 1]
         reading.offset += len(whole)
-        found = last_branch(whole.decode("utf-8", errors="replace").splitlines())
-        if found is not None:
-            reading.found = found
-        return reading.found
+        lines = whole.decode("utf-8", errors="replace").splitlines()
+        reading.found = last_branch(lines) or reading.found
+        reading.folder = last_folder(lines) or reading.folder
+        return reading

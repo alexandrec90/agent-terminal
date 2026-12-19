@@ -3,6 +3,7 @@ import os
 import time
 from pathlib import Path, PureWindowsPath
 
+from agent_terminal import local_sessions
 from agent_terminal.prompts import (
     Prompt,
     claude_transcript_dir,
@@ -60,9 +61,21 @@ def test_codex_session_is_matched_by_its_folder(tmp_path):
 
 
 def test_find_prompt_prefers_claude(tmp_path):
-    settings = Settings(claude_home=tmp_path, codex_home=tmp_path / "codex")
+    settings = Settings(
+        claude_home=tmp_path, codex_home=tmp_path / "codex", data_dir=tmp_path / "data"
+    )
     make_transcript(tmp_path, tmp_path / "tree", "a-session")
     assert find_prompt(settings, tmp_path / "tree") == Prompt("claude", "a-session")
+
+
+def test_a_session_a_local_tab_began_is_resumed_as_local(tmp_path):
+    # Never handed to a plain Claude tab, which would carry it on with Anthropic.
+    settings = Settings(
+        claude_home=tmp_path, codex_home=tmp_path / "codex", data_dir=tmp_path / "data"
+    )
+    make_transcript(tmp_path, tmp_path / "tree", "a-session")
+    local_sessions.record(settings.local_sessions_file, "a-session", "claude")
+    assert find_prompt(settings, tmp_path / "tree") == Prompt("local", "a-session", "claude")
 
 
 def test_find_prompt_reads_a_codex_worktree(tmp_path):

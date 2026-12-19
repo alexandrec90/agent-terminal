@@ -56,6 +56,12 @@ def main_checkout(folder: Path) -> Path | None:
     return found.parent
 
 
+def in_main_checkout(folder: Path) -> bool:
+    """Whether `folder` is in a repository's main checkout, not one of its worktrees."""
+    found = git_dir(folder)
+    return found is not None and found.parent.name != "worktrees"
+
+
 def current_branch(folder: Path) -> str | None:
     """The branch checked out in `folder`; None if detached or not a repository."""
     found = git_dir(folder)
@@ -133,6 +139,32 @@ def worktrees(repository: Path) -> dict[str, Path]:
         return parse_worktrees(run_git(repository, "worktree", "list", "--porcelain"))
     except GitError:
         return {}
+
+
+WORKTREES_DIR = Path(".claude") / "worktrees"
+# What `claude -w` names a worktree's branch, after the worktree's own name.
+WORKTREE_BRANCH_PREFIX = "worktree-"
+DEFAULT_BRANCH_REF = "origin/HEAD"
+
+
+def worktree_base(repository: Path) -> str:
+    """What a new worktree starts from: the default branch as origin last said it, as
+    Claude Code starts its own, else the checkout's HEAD for a repository with no origin."""
+    try:
+        run_git(repository, "rev-parse", "--verify", "--quiet", DEFAULT_BRANCH_REF)
+    except GitError:
+        return "HEAD"
+    return DEFAULT_BRANCH_REF
+
+
+def add_worktree(repository: Path, name: str) -> Path:
+    """Cut a worktree as `claude -w` lays its own out: `.claude/worktrees/<name>` on a new
+    branch `worktree-<name>`, so whatever lists and removes Claude's (devkit's
+    `agent-worktree.py`) treats it as one of them. Raises `GitError` with git's words."""
+    tree = repository / WORKTREES_DIR / name
+    branch = WORKTREE_BRANCH_PREFIX + name
+    run_git(repository, "worktree", "add", "-b", branch, str(tree), worktree_base(repository))
+    return tree
 
 
 def commit_everything(folder: Path) -> None:

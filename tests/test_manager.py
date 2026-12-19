@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from agent_terminal import close_guard
+from agent_terminal import close_guard, local_sessions
 from agent_terminal import manager as module
 from agent_terminal.attention import FINISHED, NEEDS_INPUT, NO_ATTENTION
 from agent_terminal.desktop import Desktop, is_web_url
@@ -238,19 +238,70 @@ async def test_a_local_tab_runs_claude_code_on_offline_ais_profile(rig):
 
 
 @run
-async def test_a_local_tab_keeps_its_tool_and_cuts_no_worktree_it_cannot(rig):
+async def test_a_local_tool_gets_a_worktree_cut_for_it_and_keeps_its_tool(rig):
     rig.make_repository()
     rig.settings.local_client = "opencode"
     rig.manager.runner._models = answered_by("fallback")
     await rig.hello()
     tab = await rig.create(agent="local", worktree=True)
     assert tab["local_client"] == "opencode"
-    assert tab["worktree"] is False
+    assert tab["worktree"] is True
     assert tab["session_id"] is None
+    tree = Path(tab["cwd"])
+    # Laid out as `claude -w` lays out its own, on a branch named for it.
+    assert tree.parent == rig.repo / ".claude" / "worktrees"
+    assert tree.name.startswith("local-")
+    assert (tree / ".git").is_file()
+    assert rig.processes[0].cwd == str(tree)
     assert rig.processes[0].command().startswith("& 'opencode';")
     rig.settings.local_client = "aider"
     # The tab opened on OpenCode, and stays on it whatever the setting says now.
     assert rig.manager.runner.live[tab["id"]].tab.local_client == "opencode"
+
+
+@run
+async def test_a_worktree_git_refuses_is_said_in_the_tab(rig):
+    rig.make_repository()
+    rig.settings.local_client = "aider"
+    rig.manager.runner._models = answered_by("main")
+    await rig.hello()
+    # Its folder taken by a file: git cannot make the worktree there.
+    (rig.repo / ".claude").write_text("in the way")
+    tab = await rig.create(agent="local", worktree=True)
+    assert tab["status"] == "exited"
+    assert rig.processes == []
+    said = "".join(m["data"] for m in rig.messages if m["type"] == "output")
+    assert "Could not make a worktree" in said
+
+
+@run
+async def test_a_local_tabs_session_is_written_down_and_a_plain_ones_is_not(rig):
+    rig.manager.runner._models = answered_by("main")
+    await rig.hello()
+    local = await rig.create(agent="local")
+    plain = await rig.create()
+    known = local_sessions.load(rig.settings.local_sessions_file)
+    assert known == {local["session_id"]: "claude"}
+    assert plain["session_id"] not in known
+
+
+@run
+async def test_restored_local_tabs_are_written_down_too(rig):
+    # Saved before sessions were written down: the next start writes them.
+    saved = Tab(
+        id="old",
+        project="repo",
+        project_path=str(rig.repo),
+        agent="local",
+        created_at=1.0,
+        session_id="s-old",
+        local_client="claude",
+        asleep=True,
+    )
+    save_snapshot(rig.settings.state_file, Snapshot(tabs=[saved], active_id=None))
+    rig.manager.runner._models = answered_by("main")
+    await rig.hello()
+    assert local_sessions.load(rig.settings.local_sessions_file) == {"s-old": "claude"}
 
 
 @run

@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from agent_terminal import local_sessions
 from agent_terminal.codex_sessions import recent_rollouts
 from agent_terminal.settings import Settings
 
@@ -27,6 +28,8 @@ class Prompt:
 
     agent: str
     session_id: str
+    # A Claude Code session a local tab started reopens as one (`local_sessions.py`).
+    local_client: str | None = None
 
 
 def claude_transcript_dir(claude_home: Path, tree: Path) -> Path:
@@ -59,7 +62,9 @@ def find_prompt(settings: Settings, tree: Path) -> Prompt | None:
     worktrees: that search opens files, and this runs for every PR on every poll."""
     claude = newest_claude_session(settings.claude_home, tree)
     if claude:
-        return Prompt("claude", claude)
+        known = local_sessions.load(settings.local_sessions_file)
+        agent, client = local_sessions.kind_of(known, claude)
+        return Prompt(agent, claude, client)
     if settings.codex_home / "worktrees" not in tree.parents:
         return None
     codex = newest_codex_session(settings.codex_home, tree)

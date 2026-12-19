@@ -108,6 +108,7 @@ class PrRequests:
             project=display_name(repository),
             project_path=str(repository),
             agent=found.prompt.agent,
+            local_client=found.prompt.local_client,
             created_at=time.time(),
             worktree=True,
             session_id=found.prompt.session_id,

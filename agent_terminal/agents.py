@@ -101,16 +101,24 @@ def trust_agent(agent: str, client: str | None) -> str:
     return CLAUDE if runs_claude(agent, client) else agent
 
 
-def cuts_worktree(agent: str, client: str | None) -> bool:
-    """Whether the tab's tool can start in a new worktree of its own. OpenCode and Aider
-    cannot: a local tab on either runs in the folder itself."""
-    return agent != LOCAL or client == CLAUDE_CLIENT
+def app_cuts_worktree(tab: Tab) -> bool:
+    """Whether this app must cut the tab's worktree before it starts: OpenCode, Aider and
+    other local tools have no `--worktree` of their own. Claude and Codex cut theirs. A
+    tree that was cut and has since been removed is cut afresh, as `claude -w` does."""
+    if tab.agent != LOCAL or speaks_claude(tab) or not tab.worktree:
+        return False
+    return not (tab.cwd and Path(tab.cwd).is_dir())
+
+
+def local_worktree_name() -> str:
+    """A new local worktree's name: never one already used, as `claude -w`'s never is."""
+    return f"local-{uuid.uuid4().hex[:8]}"
 
 
 def new_session_id(agent: str, client: str | None = None) -> str | None:
     """The session id a new tab fixes before its agent starts, so it can resume it and
     read its folder back. Codex chooses its own, found later from its rollout; OpenCode
-    and Aider are not resumed (`local_launch`)."""
+    and Aider name no session, and resume their folder's last one (`local_launch`)."""
     return str(uuid.uuid4()) if runs_claude(agent, client) else None
 
 
@@ -233,27 +241,39 @@ def _if_present(flag: str, path: Path) -> list[str]:
     return [flag, str(path)] if path.is_file() else []
 
 
+def continues_in_its_tree(tab: Tab) -> bool:
+    """Whether an OpenCode or Aider tab has a conversation to take up again. Both resume
+    only "the last session in this folder" (`--continue`, `--restore-chat-history`), never
+    one named, so only a tab in a worktree of its own can: in a shared folder two tabs
+    would trade conversations. `updated_at` is set once the user has set the tool going,
+    so a tree where nothing was ever sent starts afresh."""
+    tree_is_its_own = tab.worktree and bool(tab.cwd) and Path(str(tab.cwd)).is_dir()
+    return tree_is_its_own and tab.updated_at is not None
+
+
 def local_launch(tab: Tab, settings: Settings, prompt: str | None = None) -> Launch:
     """A local tab's start. Claude Code with the profile resumes like a Claude tab.
-    OpenCode and Aider start afresh each time: both continue "the last session" of a
-    folder (`--continue`, `--restore-chat-history`) rather than one named, so two tabs in
-    one project would trade conversations."""
+    OpenCode and Aider resume in a worktree of their own (`continues_in_its_tree`) and
+    start afresh anywhere else; another command is run as written, every time."""
     client = tab.local_client or CLAUDE_CLIENT
     if client == CLAUDE_CLIENT:
         return claude_launch(tab, settings, prompt)
     cwd = tab.cwd if tab.cwd and Path(tab.cwd).is_dir() else tab.project_path
     configs = settings.local_clients_dir
+    resumes = continues_in_its_tree(tab)
     if client == OPENCODE_CLIENT:
         config = configs / OPENCODE_CONFIG
         env = {"OPENCODE_CONFIG": str(config)} if config.is_file() else {}
-        return Launch(cwd, [settings.opencode_command], env=env)
+        argv = [settings.opencode_command, *(["--continue"] if resumes else [])]
+        return Launch(cwd, argv, resumes=resumes, env=env)
     if client == AIDER_CLIENT:
         argv = [
             settings.aider_command,
             *_if_present("--config", configs / AIDER_CONFIG),
             *_if_present("--model-metadata-file", configs / AIDER_METADATA),
+            *(["--restore-chat-history"] if resumes else []),
         ]
-        return Launch(cwd, argv)
+        return Launch(cwd, argv, resumes=resumes)
     return Launch(cwd, command_line(client))
 
 

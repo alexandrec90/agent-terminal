@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from test_pr_board import FakeGh, git, make_pr
 
-from agent_terminal import history
+from agent_terminal import history, local_sessions
 from agent_terminal.gitinfo import main_checkout, run_git
 from agent_terminal.history import (
     HistoryLinks,
@@ -167,6 +167,7 @@ class TestDispatched:
 def settings(tmp_path) -> Settings:
     return Settings(
         projects_root=tmp_path / "projects",
+        data_dir=tmp_path / "data",
         claude_home=tmp_path / "claude",
         codex_home=tmp_path / "codex",
         gh_command=str(tmp_path / "no-gh"),
@@ -313,6 +314,29 @@ class TestTabFor:
         tab = tab_for(PastSession("claude", "s", tmp_path, 0.0), tmp_path)
         assert tab.worktree is False
 
+    def test_a_local_session_reopens_on_the_tool_it_began_with(self, tmp_path):
+        session = PastSession("local", "s", tmp_path, 0.0, local_client="claude")
+        tab = tab_for(session, tmp_path)
+        assert (tab.agent, tab.local_client, tab.session_id) == ("local", "claude", "s")
+
+
+class TestLocalSessions:
+    def test_one_a_local_tab_began_is_listed_as_local(self, settings, tmp_path):
+        tree = tmp_path / "tree"
+        write_transcript(settings.claude_home, tree, "local-one")
+        write_transcript(settings.claude_home, tree, "plain-one")
+        known = {"local-one": "claude"}
+        found = {s.session_id: s for s in claude_sessions(settings.claude_home, tree, known)}
+        assert (found["local-one"].agent, found["local-one"].local_client) == ("local", "claude")
+        assert (found["plain-one"].agent, found["plain-one"].local_client) == ("claude", None)
+
+    def test_the_list_reads_which_were_local_and_titles_them(self, settings, repository):
+        write_transcript(settings.claude_home, repository, "s", AI_TITLE)
+        local_sessions.record(settings.local_sessions_file, "s", "claude")
+        [found] = list_sessions(settings, repository, set())
+        assert (found.agent, found.local_client) == ("local", "claude")
+        assert found.title == "Installing app on this PC"
+
 
 class Rig:
     def __init__(self, settings: Settings, repository: Path, loop) -> None:
@@ -448,6 +472,7 @@ def test_describe_without_a_repository(tmp_path, settings):
             "tree": str(tmp_path),
             "last_active": 5.0,
             "title": "",
+            "local_client": None,
             "tree_name": tmp_path.name,
             "branch": None,
             "ship": "",

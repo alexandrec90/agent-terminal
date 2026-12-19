@@ -1,0 +1,64 @@
+"""`cut_worktree`: the worktree this app cuts for a local tool that cannot cut its own."""
+
+import subprocess
+from pathlib import Path
+
+from agent_terminal.runner import LiveTab
+from agent_terminal.runner_local import cut_worktree
+from agent_terminal.store import Tab
+
+
+def git(folder: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=folder, check=True, capture_output=True)  # noqa: S607 - fixed test commands
+
+
+def repository(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "--initial-branch", "main")
+    git(repo, "config", "user.email", "test@example.com")
+    git(repo, "config", "user.name", "Test")
+    git(repo, "commit", "--allow-empty", "--message", "first")
+    return repo
+
+
+def live_tab(repo: Path, client: str = "aider", **fields) -> LiveTab:
+    tab = Tab(
+        id="t",
+        project="repo",
+        project_path=str(repo),
+        agent="local",
+        created_at=0.0,
+        worktree=True,
+        local_client=client,
+        **fields,
+    )
+    return LiveTab(tab=tab, session=None)
+
+
+def test_a_local_tool_gets_its_worktree_and_starts_its_conversation_afresh(tmp_path):
+    repo = repository(tmp_path)
+    live = live_tab(repo, updated_at=5.0, cwd=str(tmp_path / "reaped"))
+    assert cut_worktree(live) == ""
+    tree = Path(str(live.tab.cwd))
+    assert tree.parent == repo / ".claude" / "worktrees"
+    assert tree.is_dir()
+    # Whatever was said in the removed tree is gone with it.
+    assert live.tab.updated_at is None
+
+
+def test_nothing_is_cut_for_a_tab_that_needs_none(tmp_path):
+    repo = repository(tmp_path)
+    for live in (live_tab(repo, "claude"), live_tab(repo, cwd=str(repo))):
+        before = live.tab.cwd
+        assert cut_worktree(live) == ""
+        assert live.tab.cwd == before
+    assert not (repo / ".claude").exists()
+
+
+def test_what_git_said_is_handed_back_and_the_tab_left_as_it_was(tmp_path):
+    repo = repository(tmp_path)
+    (repo / ".claude").write_text("in the way")
+    live = live_tab(repo)
+    assert cut_worktree(live)
+    assert live.tab.cwd is None

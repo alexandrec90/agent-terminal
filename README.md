@@ -67,19 +67,37 @@ color, with `via <backend>` once the router has said which backend answered. Whi
 PC or cloud provider that is stays offline-ai's business: this app names none, and sends
 only the endpoint's name.
 
-| `AGENT_TERMINAL_LOCAL_CLIENT` | Runs | Resumes | Sleeps | Status |
-| --- | --- | --- | --- | --- |
-| `claude` (the default) | `claude --settings <clients>\claude-code\settings.json` | yes, as a Claude tab | yes | OSC 7501, as any Claude Code |
-| `opencode` | `opencode`, with `OPENCODE_CONFIG` at `<clients>\opencode\opencode.json` | no | no | from its output going quiet |
-| `aider` | `aider --config <clients>\aider\.aider.conf.yml` | no | no | from its output going quiet |
-| any other command line | that, as written | no | no | from its output going quiet |
+| `AGENT_TERMINAL_LOCAL_CLIENT` | Runs | Worktree | Resumes | Sleeps | Status |
+| --- | --- | --- | --- | --- | --- |
+| `claude` (the default) | `claude --settings <clients>\claude-code\settings.json` | Claude Code cuts it (`-w`) | yes, by session id | yes | OSC 7501, as any Claude Code |
+| `opencode` | `opencode`, with `OPENCODE_CONFIG` at `<clients>\opencode\opencode.json` | this app cuts it | in its own worktree (`--continue`) | no | from its output going quiet |
+| `aider` | `aider --config <clients>\aider\.aider.conf.yml` | this app cuts it | in its own worktree (`--restore-chat-history`) | no | from its output going quiet |
+| any other command line | that, as written | this app cuts it | no | no | from its output going quiet |
 
 `<clients>` is `C:\offline-ai\clients` (`OFFLINE_AI_HOME\clients` when that is set, or
 `AGENT_TERMINAL_LOCAL_CLIENTS_DIR`); a config missing there leaves the tool to read its
-own. A tab keeps the tool it opened with if the setting changes. OpenCode and Aider
-continue only "the last session in this folder", never a named one, so two tabs in one
-project could trade conversations: they start afresh instead, and do not sleep. Neither
-makes a worktree, so the dialog offers none for them.
+own. A tab keeps the tool it opened with if the setting changes.
+
+**Worktrees** keep a less reliable model's mistakes off your main checkout. OpenCode and
+Aider have no `--worktree` of their own, so for them the app runs `git worktree add`
+itself, laid out as `claude -w` lays out its own: `.claude/worktrees/local-<id>` on branch
+`worktree-local-<id>`, from origin's default branch (HEAD for a repository with no
+origin). A tree removed since is cut afresh at the next start. Making a worktree needs no
+model, but the tab waits for its models before doing anything, so none is cut while they
+are down.
+
+**Resuming.** OpenCode and Aider continue only "the last session in this folder", never
+a named one. In a worktree of its own that is the tab's own conversation, so the tab
+takes it up again once you have sent it anything; in a shared folder it could be another
+tab's, so it starts afresh there. Neither tool was installed when this was written: the
+two flags are from their documentation, not a captured run.
+
+**A session stays with what it began on.** Each session id a local tab starts is written
+to `local-sessions.json` in the data directory, and every way of reopening a Claude Code
+session reads it first: **Resume a session** in the dialog, a PR's `prompt on disk`, and
+the saved tabs. A local session reopens as Local, on your models; a Claude one as
+Claude, on Anthropic's. Only sessions this app started are known: `claude --settings
+<profile>` run in another terminal reopens here as a plain Claude session.
 
 **Before a local tab starts**, the app asks the router (`/router/status`, then a request
 through the `chat` endpoint, which the router tries on every backend in turn). If the
@@ -94,9 +112,7 @@ is a finished turn. It cannot tell a question from an answer: Aider's `(Y)es/(N)
 OpenCode permission prompt show as finished (still flagged), not as needing input. A
 model slow to start answering, with no spinner drawn meanwhile, reads as finished early.
 
-Plain Claude tabs are untouched and still talk to Anthropic. The Claude Code transcripts a
-local tab writes are ordinary ones, so its sessions also appear under **Resume a session**,
-where reopening one starts a plain Claude tab.
+Plain Claude tabs are untouched and still talk to Anthropic.
 
 ### Updating without stopping the agents
 
@@ -219,6 +235,7 @@ agent_terminal/              the app
   codex_sessions.py          finding a Codex tab's session on disk
   local_models.py            whether offline-ai's router can answer a local tab
   quiet.py                   a local tool's state, from its output, when it reports none
+  local_sessions.py          which Claude Code sessions began local, so they reopen local
   runner.py                  a tab's process; pty_session.py is the pseudo-console
   sleeper.py                 putting idle tabs to sleep and waking them
   rest.py                    whether a session can be ended now and resumed later

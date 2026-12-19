@@ -9,7 +9,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from agent_terminal import agents, attention, folders, gitinfo
+from agent_terminal import agents, attention, folders, gitinfo, local_sessions
 from agent_terminal.desktop import Desktop, DesktopRequests, Emit, Handler
 from agent_terminal.errors import page_error_text
 from agent_terminal.groups import Groups, open_folders, successor
@@ -194,7 +194,7 @@ class TabManager:
             log.info("new session from a group: Start was ready after %d ms", waited)
         # A local tab keeps the tool it opened with, whatever the setting becomes.
         client = folders.client_for(self._settings, agent)
-        wanted = bool(message.get("worktree")) and agents.cuts_worktree(agent, client)
+        wanted = bool(message.get("worktree"))
         can_cut = await self._loop.run_in_executor(None, folders.can_cut_worktree, folder)
         worktree = wanted and can_cut
         # A worktree is the repository's, whichever of its folders the user chose: that
@@ -213,6 +213,8 @@ class TabManager:
         await self._open(tab)
 
     async def _open(self, tab: Tab) -> None:
+        file = self._settings.local_sessions_file
+        await self._loop.run_in_executor(None, local_sessions.record_tabs, file, [tab])
         self._tabs.append(tab)
         self._ordering.place(tab.project_path)
         self._active_id = switch_view(self._tabs, self._active_id, tab.id)
@@ -314,6 +316,9 @@ class TabManager:
         log.info("restoring %d tabs from %s", len(self._tabs), self._settings.state_file)
         for tab in self._tabs:
             log.info("restoring tab %s", describe_tab(tab))
+        # Local tabs saved before their sessions were written down.
+        file = self._settings.local_sessions_file
+        await self._loop.run_in_executor(None, local_sessions.record_tabs, file, self._tabs)
         self._ordering.restore(snapshot.group_order)
         self._groups.restore(snapshot.folded, snapshot.hidden, snapshot.kept, self._tabs)
         self._sidebar.value = snapshot.sidebar_width

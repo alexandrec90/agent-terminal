@@ -1284,6 +1284,30 @@ def test_a_tab_with_unshipped_work_offers_to_land_it(tmp_path):
     scenario(tmp_path, body)
 
 
+def test_a_worktree_tabs_session_working_in_the_main_checkout_is_flagged(tmp_path):
+    """After a land the harness reaps the session's worktree, and a session can carry on
+    in the main checkout, which every tab of the project shares."""
+
+    async def body(_app: App, window: Window) -> None:
+        alpha = tmp_path / "projects" / "alpha"
+        await window.new_tab("alpha", worktree=True)
+        await window.wait("window.__agentTerminal.tabs().length === 1", "the tab")
+        tab = (await window.tabs())[0]
+        assert tab["worktree"] is True
+        await window.wait_class(tab["id"], has("idle"), "ready")
+        session = (await window.tabs())[0]["session_id"]
+        chip = f"document.querySelector('[data-id=\"{tab['id']}\"] .main-checkout')"
+        assert await window.js(f"!!{chip}") is False
+
+        transcript = claude_home(tmp_path) / "projects" / "elsewhere" / f"{session}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        record = {"type": "user", "cwd": str(alpha), "gitBranch": "later-work"}
+        transcript.write_text(json.dumps(record) + "\n", encoding="utf-8")
+        await window.wait(f"{chip}?.textContent === 'main checkout'", "the warning")
+
+    scenario(tmp_path, body)
+
+
 def test_a_prs_prompt_can_be_reopened_from_its_worktree(tmp_path):
     async def body(app: App, window: Window) -> None:
         alpha = tmp_path / "projects" / "alpha"
@@ -1362,6 +1386,33 @@ def test_a_groups_plus_offers_its_unopened_sessions_with_their_state(tmp_path):
         assert launch["argv"] == ["--resume", "earlier-session"]
         assert Path(launch["cwd"]) == tree
         assert first in {tab["id"] for tab in await window.tabs()}
+
+    scenario(tmp_path, body)
+
+
+def test_the_past_sessions_offered_are_the_chosen_providers(tmp_path):
+    """A session resumes on what it began with, so choosing a provider narrows the list."""
+
+    async def body(_app: App, window: Window) -> None:
+        alpha = tmp_path / "projects" / "alpha"
+        encoded = "".join(c if c.isalnum() else "-" for c in str(alpha))
+        transcript = claude_home(tmp_path) / "projects" / encoded / "claude-session.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text("{}\n", encoding="utf-8")
+        await open_tab(window, "alpha")
+
+        await window.click('[data-project="alpha"] .group-add')
+        row = "!!document.querySelector('.past-session[data-session=\"claude-session\"]')"
+        await window.wait(row, "the Claude session, Claude being chosen")
+        choose = "document.querySelector('input[name=\"agent\"][value=\"{}\"]').click()"
+        note = "document.querySelector('#resume-list .past-note')?.textContent"
+        await window.js(choose.format("codex"))
+        assert await window.js(row) is False
+        assert await window.js(note) == "No other Codex sessions here."
+        await window.js(choose.format("local"))
+        assert await window.js(note) == "No other Local sessions here."
+        await window.js(choose.format("claude"))
+        assert await window.js(row) is True
 
     scenario(tmp_path, body)
 

@@ -45,6 +45,20 @@ def linked(repository, tmp_path):
     return tree
 
 
+class TestInMainCheckout:
+    def test_the_checkout_and_its_subfolders_are(self, repository):
+        below = repository / "sub"
+        below.mkdir()
+        assert gitinfo.in_main_checkout(repository)
+        assert gitinfo.in_main_checkout(below)
+
+    def test_a_linked_worktree_is_not(self, linked):
+        assert not gitinfo.in_main_checkout(linked)
+
+    def test_outside_a_repository_is_not(self, tmp_path):
+        assert not gitinfo.in_main_checkout(tmp_path)
+
+
 class TestGitDir:
     def test_finds_a_repository_from_its_root(self, repository):
         assert git_dir(repository) == repository / ".git"
@@ -135,6 +149,38 @@ def test_parse_worktrees_maps_branches_and_skips_detached():
 
 def test_worktrees_lists_a_real_repository(repository, linked):
     assert set(worktrees(repository)) == {"main", "task"}
+
+
+class TestAddWorktree:
+    def test_laid_out_as_claude_lays_out_its_own(self, repository):
+        tree = gitinfo.add_worktree(repository, "local-ab12")
+        assert tree == repository / ".claude" / "worktrees" / "local-ab12"
+        assert current_branch(tree) == "worktree-local-ab12"
+        assert main_checkout(tree) == repository
+        assert (tree / "file.txt").read_text() == "x"
+
+    def test_a_repository_with_no_origin_starts_from_head(self, repository):
+        assert gitinfo.worktree_base(repository) == "HEAD"
+
+    def test_one_with_an_origin_starts_from_its_default_branch(self, repository, tmp_path):
+        # Origin moves on, and the checkout does not: the tree starts where origin is.
+        # The commit is made in `repository`, which has no remote of its own: a machine's
+        # branch policy may refuse a commit on a clone's `main`.
+        clone = tmp_path / "clone"
+        git(tmp_path, "clone", "--quiet", str(repository), str(clone))
+        (repository / "new.txt").write_text("y")
+        git(repository, "add", "--all")
+        git(repository, "commit", "--message", "second")
+        git(clone, "fetch", "--quiet")
+        assert gitinfo.worktree_base(clone) == "origin/HEAD"
+        tree = gitinfo.add_worktree(clone, "local-cd34")
+        assert (tree / "new.txt").is_file()
+        assert not (clone / "new.txt").exists()
+
+    def test_a_name_taken_is_gits_refusal(self, repository):
+        gitinfo.add_worktree(repository, "local-ab12")
+        with pytest.raises(GitError):
+            gitinfo.add_worktree(repository, "local-ab12")
 
 
 def test_worktrees_outside_a_repository_is_empty(tmp_path):

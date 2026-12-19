@@ -2,9 +2,11 @@
 
 import subprocess
 from pathlib import Path
+from typing import cast
 
 from agent_terminal.runner import LiveTab
 from agent_terminal.runner_local import cut_worktree
+from agent_terminal.sessions import Session
 from agent_terminal.store import Tab
 
 
@@ -33,7 +35,8 @@ def live_tab(repo: Path, client: str = "aider", **fields) -> LiveTab:
         local_client=client,
         **fields,
     )
-    return LiveTab(tab=tab, session=None)
+    # `cut_worktree` reads only the tab, so no process stands behind it.
+    return LiveTab(tab=tab, session=cast(Session, None))
 
 
 def test_a_local_tool_gets_its_worktree_and_starts_its_conversation_afresh(tmp_path):

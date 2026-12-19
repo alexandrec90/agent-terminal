@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from agent_terminal import local_sessions
 from agent_terminal.gitinfo import main_checkout
 from agent_terminal.pr_board import (
     UNANSWERED,
@@ -131,6 +132,7 @@ class Rig:
     def __init__(self, tmp_path: Path, loop: asyncio.AbstractEventLoop) -> None:
         self.settings = Settings(
             projects_root=tmp_path / "projects",
+            data_dir=tmp_path / "data",
             claude_home=tmp_path / "claude",
             codex_home=tmp_path / "codex",
         )
@@ -257,9 +259,51 @@ async def test_a_naked_prompt_has_neither(rig):
         "ship": "",
         "branch": "worktree-a",
         "pr": None,
+        "in_main_checkout": False,
         "land": "",
         "gates": (),
     }
+
+
+def session_in(rig: Rig, tab: Tab, folder: Path, branch: str = "main") -> None:
+    """The tab's session, its last record written in `folder`."""
+    tab.session_id = "s-1"
+    tree = Path(tab.cwd or tab.project_path)
+    transcript = claude_transcript_dir(rig.settings.claude_home, tree) / "s-1.jsonl"
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    record = {"type": "user", "cwd": str(folder), "gitBranch": branch}
+    transcript.write_text(json.dumps(record) + "\n", encoding="utf-8")
+
+
+@run
+async def test_a_worktree_tabs_session_in_the_main_checkout_is_flagged(rig):
+    tab = rig.tab(rig.worktree("a"))
+    tab.worktree = True
+    session_in(rig, tab, Path(tab.cwd), "worktree-a")
+    await rig.board.scan()
+    assert rig.board.tab_fields(tab)["in_main_checkout"] is False
+    # The session left it, as one does after its worktree is reaped.
+    session_in(rig, tab, rig.repository, "fix")
+    await rig.board.scan()
+    assert rig.board.tab_fields(tab)["in_main_checkout"] is True
+
+
+@run
+async def test_a_tab_started_in_the_main_checkout_is_not_flagged(rig):
+    # Asked for no worktree: the main checkout is where it was meant to be.
+    tab = rig.tab(rig.repository)
+    session_in(rig, tab, rig.repository)
+    await rig.board.scan()
+    assert rig.board.tab_fields(tab)["in_main_checkout"] is False
+
+
+@run
+async def test_a_new_worktree_tab_is_not_flagged_before_its_session_says_where_it_is(rig):
+    # Until Claude Code has made the worktree the tab's folder is the project's.
+    tab = rig.tab(rig.repository)
+    tab.cwd, tab.worktree = None, True
+    await rig.board.scan()
+    assert rig.board.tab_fields(tab)["in_main_checkout"] is False
 
 
 @run
@@ -446,6 +490,52 @@ async def test_a_tab_on_the_trunk_needs_no_lookup_to_land(rig):
 
 
 @run
+async def test_a_tab_whose_worktree_was_reaped_offers_to_land_where_its_session_went(rig):
+    # The harness reaped the tab's worktree after a land, and the session carried on in
+    # the checkout it hung off, on a new branch, with work not committed yet.
+    skill = rig.repository / ".claude" / "skills" / "land" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("land")
+    git(rig.repository, "add", ".")
+    git(rig.repository, "commit", "--message", "skill")
+    git(rig.repository, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(rig.repository, "switch", "--create", "later-work")
+    (rig.repository / "changed.txt").write_text("x")
+    reaped = rig.repository / ".claude" / "worktrees" / "reaped"
+    tab = rig.tab(reaped)
+    tab.session_id = "s-1"
+    transcript = claude_transcript_dir(rig.settings.claude_home, reaped) / "s-1.jsonl"
+    transcript.parent.mkdir(parents=True)
+    moved = {"type": "user", "cwd": str(rig.key()), "gitBranch": "later-work"}
+    transcript.write_text(json.dumps(moved) + "\n", encoding="utf-8")
+
+    await rig.board.scan()
+    await rig.board.check_delivery()
+    assert rig.board.tab_fields(tab)["land"] == "create"
+
+
+@run
+async def test_a_tab_whose_folder_is_gone_and_session_says_nothing_offers_no_land(rig):
+    tab = rig.tab(rig.repository / ".claude" / "worktrees" / "reaped")
+    await rig.board.scan()
+    await rig.board.check_delivery()
+    assert rig.board.tab_fields(tab)["land"] == ""
+
+
+@run
+async def test_a_local_tab_on_claude_code_lands_with_claudes_skill(rig):
+    tab = landable(rig)
+    tab.agent, tab.local_client = "local", "claude"
+    await rig.board.scan()
+    await rig.board.check_delivery()
+    assert rig.board.tab_fields(tab)["land"] == "create"
+    # Another local tool has no land skill to run.
+    tab.local_client = "opencode"
+    await rig.board.check_delivery()
+    assert rig.board.tab_fields(tab)["land"] == ""
+
+
+@run
 async def test_a_delivery_read_begun_earlier_never_overwrites_a_later_one(rig):
     tab = landable(rig)
     await rig.board.scan()
@@ -553,6 +643,19 @@ async def test_a_tab_for_a_prs_prompt_resumes_it_in_its_worktree(rig):
     # The message itself hands that tab on, to be opened or shown.
     await rig.requests.handlers()["pr_resume"](rig.message("pr_resume", 7))
     assert [t.session_id for t in rig.resumed] == ["session-1"]
+
+
+@run
+async def test_a_prs_session_a_local_tab_began_reopens_as_local(rig):
+    tree = rig.worktree("a")
+    transcripts = claude_transcript_dir(rig.settings.claude_home, tree)
+    transcripts.mkdir(parents=True)
+    (transcripts / "session-1.jsonl").write_text("{}\n")
+    local_sessions.record(rig.settings.local_sessions_file, "session-1", "claude")
+    rig.gh.open[rig.key()] = [make_pr(7)]
+    await rig.board.refresh()
+    tab = rig.requests.tab_for_prompt(rig.message("pr_resume", 7))
+    assert (tab.agent, tab.local_client, tab.session_id) == ("local", "claude", "session-1")
 
 
 @run

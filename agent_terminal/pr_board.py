@@ -52,6 +52,11 @@ class TabFacts:
     ship: str = shipping.NOT_SHIPPING
     session_repository: Path | None = None
     session_branch: str | None = None
+    # Where the session works now, when the tab's own folder is gone.
+    moved_to: Path | None = None
+    # A tab started in a worktree whose session now works in the main checkout, which
+    # every tab of the project shares.
+    in_main_checkout: bool = False
 
 
 @dataclass(frozen=True)
@@ -72,8 +77,18 @@ class BoardLinks:
 
 def read_tab_facts(tab: Tab, sessions: SessionBranches | None = None) -> TabFacts:
     """Read a tab's folder, and its session's transcript if given. Blocking, though only
-    just."""
+    just. A folder since removed, as a worktree the harness reaped after a land, is read
+    where the session went on working instead: its work, and so what is left to ship, is
+    there now."""
     tree = agents.tab_tree(tab)
+    folder = sessions.folder(tab) if sessions is not None else None
+    if folder is not None and not folder.is_dir():
+        folder = None
+    moved_to = folder if folder is not None and not tree.is_dir() else None
+    tree = moved_to or tree
+    # Only the session's own record says it left its worktree: a new worktree tab reads
+    # as the project's folder until Claude Code has made the worktree.
+    strayed = tab.worktree and folder is not None and gitinfo.in_main_checkout(folder)
     session_repository, session_branch = sessions.of(tab) if sessions else (None, None)
     return TabFacts(
         repository=gitinfo.main_checkout(tree) or gitinfo.main_checkout(Path(tab.project_path)),
@@ -81,6 +96,8 @@ def read_tab_facts(tab: Tab, sessions: SessionBranches | None = None) -> TabFact
         ship=shipping.ship_stage(tree),
         session_repository=session_repository,
         session_branch=session_branch,
+        moved_to=moved_to,
+        in_main_checkout=strayed,
     )
 
 
@@ -177,7 +194,13 @@ class PrBoard:
         if tab.id in self._landing:
             # Its PR is on its way: until it is known, the work reads as never shipped.
             progress["land"] = NO_ACTION
-        return {"ship": facts.ship, "branch": facts.branch, "pr": pr, **progress}
+        return {
+            "ship": facts.ship,
+            "branch": facts.branch,
+            "pr": pr,
+            "in_main_checkout": facts.in_main_checkout,
+            **progress,
+        }
 
     def pr_of_tab(self, tab_id: str) -> PullRequest | None:
         """The PR a tab's own branch heads, as last known. What landing its tree's work
@@ -290,7 +313,10 @@ class PrBoard:
             pr = self.pr_of_tab(tab.id)
             shown = self.shown_pr(facts) if pr is None else (None, None)
             known = self.pr_known(facts)
-            wanted.append((tab.id, agents.tab_tree(tab), tab.agent, facts, pr, shown, known))
+            tree = facts.moved_to or agents.tab_tree(tab)
+            # Whose skill folder holds the land skill: a local tab on Claude Code is Claude's.
+            agent = agents.trust_agent(tab.agent, tab.local_client)
+            wanted.append((tab.id, tree, agent, facts, pr, shown, known))
         delivery = self._delivery
 
         def read_one(

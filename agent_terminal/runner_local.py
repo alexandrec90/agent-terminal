@@ -11,9 +11,10 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agent_terminal import agents, attention, local_models
+from agent_terminal import agents, attention, gitinfo, local_models
 from agent_terminal.local_models import ModelsHealth
 from agent_terminal.quiet import QuietWatch
 from agent_terminal.settings import Settings
@@ -60,6 +61,24 @@ async def wait_for_models(
         await asyncio.sleep(settings.local_retry_seconds)
         if not is_open(live):
             return False
+
+
+def cut_worktree(live: LiveTab) -> str:
+    """Cut the worktree a local tab's tool cannot cut for itself, and record it as the
+    tab's folder. Blocking: git. Returns what went wrong, or "" if nothing did."""
+    tab = live.tab
+    if not agents.app_cuts_worktree(tab):
+        return ""
+    repository = gitinfo.main_checkout(Path(tab.project_path)) or Path(tab.project_path)
+    try:
+        tree = gitinfo.add_worktree(repository, agents.local_worktree_name())
+    except gitinfo.GitError as exc:
+        log.error("could not cut a worktree for tab %s: %s", tab.id, exc)
+        return str(exc)
+    tab.cwd = str(tree)
+    # A new tree holds no conversation: nothing sent there yet.
+    tab.updated_at = None
+    return ""
 
 
 class QuietReader:

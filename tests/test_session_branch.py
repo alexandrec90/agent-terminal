@@ -4,7 +4,12 @@ from pathlib import Path
 
 from agent_terminal.gitinfo import main_checkout
 from agent_terminal.prompts import claude_transcript_dir
-from agent_terminal.session_branch import SessionBranch, SessionBranches, last_branch
+from agent_terminal.session_branch import (
+    SessionBranch,
+    SessionBranches,
+    last_branch,
+    last_folder,
+)
 from agent_terminal.store import Tab
 
 SESSION = "d8f38d3c-06d7-45c7-a6ac-6c7323991117"
@@ -67,6 +72,17 @@ def test_records_without_a_usable_branch_are_passed_over():
     assert last_branch(lines) == SessionBranch("worktree-a", r"C:\r")
 
 
+def test_the_last_folder_is_on_any_branch_the_trunk_included():
+    lines = [
+        record(r"C:\r\.claude\worktrees\a", "worktree-a"),
+        record(r"C:\r", "main"),
+        json.dumps({"gitBranch": "main", "cwd": ""}),
+        pr_link(1),
+    ]
+    assert last_folder(lines) == r"C:\r"
+    assert last_folder([pr_link(1)]) is None
+
+
 def git(folder: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=folder, check=True, capture_output=True)  # noqa: S607 - fixed test commands
 
@@ -102,6 +118,27 @@ def test_a_reaped_worktrees_branch_is_its_repositorys(tmp_path):
     # The folder does not exist: the harness reaped it after the session landed from it.
     rig.add(record(str(rig.repository / ".claude" / "worktrees" / "agent-1"), "land/x"))
     assert rig.sessions.of(rig.tab) == (main_checkout(rig.repository), "land/x")
+
+
+def test_the_folder_a_session_went_on_in_after_its_worktree_was_reaped(tmp_path):
+    rig = Rig(tmp_path)
+    assert rig.sessions.folder(rig.tab) is None
+    rig.add(record(str(rig.tree), "worktree-a"))
+    assert rig.sessions.folder(rig.tab) == rig.tree
+    rig.add(record(str(rig.repository), "main"))
+    # Read for the branch first: the folder read after it is not lost.
+    assert rig.sessions.of(rig.tab)[1] == "worktree-a"
+    assert rig.sessions.folder(rig.tab) == rig.repository
+    rig.tab.agent = "codex"
+    assert rig.sessions.folder(rig.tab) is None
+
+
+def test_a_rewritten_transcript_forgets_the_folder_too(tmp_path):
+    rig = Rig(tmp_path)
+    rig.add(record(str(rig.tree), "worktree-a"), record(str(rig.tree), "worktree-a"))
+    rig.sessions.folder(rig.tab)
+    rig.transcript.write_text(pr_link(1) + "\n", encoding="utf-8")
+    assert rig.sessions.folder(rig.tab) is None
 
 
 def test_only_what_was_added_is_read(tmp_path):

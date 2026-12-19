@@ -4,7 +4,8 @@
 import { icon } from "./icons.js";
 import { prChipFace, shipChip, span } from "./sidebar.js";
 
-const AGENT_NAMES = { claude: "Claude", codex: "Codex" };
+// A local session reopens on the models it began with, never on Anthropic's.
+const AGENT_NAMES = { claude: "Claude", codex: "Codex", local: "Local" };
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -73,7 +74,7 @@ export function renderPastSession(session, now, resume) {
 
 // The list's box keeps one height whatever it holds (see #resume-list), so nothing below it
 // moves under the pointer when the sessions arrive.
-export function renderPastSessions(container, sessions, now, resume) {
+export function renderPastSessions(container, sessions, now, resume, agent = null) {
   container.setAttribute("aria-busy", String(sessions === null));
   if (sessions === null) {
     const note = span("past-note past-loading", "");
@@ -81,19 +82,25 @@ export function renderPastSessions(container, sessions, now, resume) {
     container.replaceChildren(note);
     return;
   }
-  if (sessions.length === 0) {
-    container.replaceChildren(span("past-note", "No other sessions here."));
+  // Only the chosen provider's: a session resumes on what it began with, never another.
+  const shown = agent ? sessions.filter((s) => s.agent === agent) : sessions;
+  if (shown.length === 0) {
+    const which = agent ? `${AGENT_NAMES[agent] ?? agent} ` : "";
+    container.replaceChildren(span("past-note", `No other ${which}sessions here.`));
     return;
   }
-  container.replaceChildren(...sessions.map((s) => renderPastSession(s, now, resume)));
+  container.replaceChildren(...shown.map((s) => renderPastSession(s, now, resume)));
 }
 
 // The dialog's list of them. Only a group has a project to look in for its other sessions.
+// `agent` reads the provider chosen in the dialog; the list shows that provider's alone.
 export class PastSessions {
-  constructor(requests, close) {
+  constructor(requests, close, agent) {
     this.requests = requests;
     this.close = close;
+    this.agent = agent;
     this.fixed = null;
+    this.sessions = null;
     this.field = document.getElementById("resume-field");
     this.list = document.getElementById("resume-list");
   }
@@ -111,10 +118,17 @@ export class PastSessions {
     if (message.requested === this.fixed?.path) this.render(message.sessions);
   }
 
+  // Another provider chosen: the same list, filtered afresh.
+  refilter() {
+    if (this.fixed) this.render(this.sessions);
+  }
+
   render(sessions) {
-    renderPastSessions(this.list, sessions, Date.now() / 1000, (session) => {
+    this.sessions = sessions;
+    const resume = (session) => {
       this.requests.resume({ path: this.fixed.path, session_id: session.session_id });
       this.close();
-    });
+    };
+    renderPastSessions(this.list, sessions, Date.now() / 1000, resume, this.agent());
   }
 }

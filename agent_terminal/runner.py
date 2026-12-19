@@ -21,7 +21,7 @@ from agent_terminal.codex_sessions import CodexSessionFinder
 from agent_terminal.local_models import ModelsHealth
 from agent_terminal.pty_session import SpawnError
 from agent_terminal.quiet import QuietWatch
-from agent_terminal.runner_local import QuietReader, wait_for_models
+from agent_terminal.runner_local import QuietReader, cut_worktree, wait_for_models
 from agent_terminal.sessions import Session, SessionSource, Survivor
 from agent_terminal.settings import Settings
 from agent_terminal.store import Tab
@@ -361,6 +361,14 @@ class TabRunner:
             live, self._settings, self._models, self._events, self.is_open
         ):
             return
+        if agents.app_cuts_worktree(tab):
+            failed = await self._loop.run_in_executor(None, cut_worktree, live)
+            if failed:
+                self._events.output(tab.id, f"Could not make a worktree: {failed}\r\n")
+                live.status = attention.EXITED
+                self._events.changed()
+                return
+            self._events.changed()  # the tab's folder, which the page and the save show
         launch = await self._loop.run_in_executor(None, first_launch, self._settings, live, prompt)
         if live.awaiting_trust:
             # The page drew the tab before this was known, and nothing else is bound to

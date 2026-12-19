@@ -58,7 +58,11 @@ export class NewTabDialog {
   constructor(requests) {
     this.requests = requests;
     this.projects = [];
-    this.past = new PastSessions(requests, () => this.dialog.close());
+    this.past = new PastSessions(
+      requests,
+      () => this.dialog.close(),
+      () => this.agent(),
+    );
     this.requested = null;
     this.folder = null;
     // A group's folder, and when its dialog opened and Start was first usable.
@@ -114,7 +118,10 @@ export class NewTabDialog {
       this.wantsWorktree = this.worktree.checked;
     });
     this.form.addEventListener("submit", () => this.submit());
-    this.form.addEventListener("change", () => this.render());
+    this.form.addEventListener("change", (event) => {
+      if (event.target.name === "agent") this.past.refilter();
+      this.render();
+    });
     document.getElementById("new-tab-cancel").addEventListener("click", () => this.dialog.close());
     document.getElementById("folder-browse").addEventListener("click", () => this.requests.browse());
     this.prepare.addEventListener("click", () => {
@@ -258,22 +265,12 @@ export class NewTabDialog {
     return new FormData(this.form).get("agent");
   }
 
-  // Whether the chosen kind of tab can start in a worktree: a local one on OpenCode or
-  // Aider cannot. Until the backend has answered, it is taken to; the backend checks again.
-  agentCutsWorktree() {
-    const kinds = this.folder?.worktree_agents;
-    return !kinds || kinds.includes(this.agent());
-  }
-
   noteLines(blocker) {
     if (!this.requested) return [];
     if (!this.folder) return [];
     if (!this.folder.exists) return ["That folder doesn't exist."];
     const lines = [];
     if (blocker) lines.push(blocker.note);
-    if (!this.agentCutsWorktree()) {
-      lines.push("The local tool runs in this folder itself: it makes no worktree.");
-    }
     if (!this.folder.trusted[this.agent()]) {
       lines.push(trustNote(this.agent(), this.worktree.checked));
     }
@@ -282,9 +279,9 @@ export class NewTabDialog {
   }
 
   render() {
-    const blocker = this.agentCutsWorktree() ? worktreeBlocker(this.folder) : null;
+    const blocker = worktreeBlocker(this.folder);
     const folder = this.startable();
-    const usable = takesWorktree(folder) && this.agentCutsWorktree();
+    const usable = takesWorktree(folder);
     this.worktree.disabled = !usable;
     this.worktree.checked = usable && this.wantsWorktree;
     this.worktreeLabel.classList.toggle("disabled", !usable);
@@ -309,7 +306,7 @@ export class NewTabDialog {
     const choice = {
       path: folder.path,
       agent: this.agent(),
-      worktree: takesWorktree(folder) && this.agentCutsWorktree() && this.worktree.checked,
+      worktree: takesWorktree(folder) && this.worktree.checked,
     };
     if (this.fixed) choice.start_wait_ms = Math.round(this.readyAt - this.openedAt);
     this.requests.start(choice);

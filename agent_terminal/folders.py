@@ -51,12 +51,6 @@ def describe_folder(settings: Settings, requested: object) -> dict[str, Any]:
         "is_git": gitinfo.git_dir(folder) is not None,
         "has_commits": can_cut_worktree(folder),
         "trusted": {agent: is_trusted(settings, agent, scope) for agent in agents.AGENTS},
-        # Each kind of tab's own say: a local one on OpenCode or Aider makes none.
-        "worktree_agents": [
-            agent
-            for agent in agents.AGENTS
-            if agents.cuts_worktree(agent, client_for(settings, agent))
-        ],
     }
 
 

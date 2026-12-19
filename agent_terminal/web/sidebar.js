@@ -385,9 +385,21 @@ export function shipChip(ship) {
   return chip;
 }
 
+// A worktree tab's session working in the main checkout: every tab of the project shares
+// that folder, so its branch switches and edits land under all of them.
+export function mainCheckoutChip() {
+  const chip = span("tab-chip main-checkout", "");
+  chip.append(icon("worktree"), "main checkout");
+  chip.title =
+    "This session left its worktree and works in the project's main checkout, which " +
+    "every tab of the project shares. Ask it to move its work to a worktree.";
+  return chip;
+}
+
 // The PR or what stands in for it, then what can be done and what has been.
 function tabChips(tab, actions) {
   const chips = [];
+  if (tab.in_main_checkout) chips.push(mainCheckoutChip());
   if (tab.pr) chips.push(prChip(tab.pr, actions));
   else if (tab.ship) chips.push(shipChip(tab.ship));
   if (tab.land) chips.push(landButton(tab, actions.land));

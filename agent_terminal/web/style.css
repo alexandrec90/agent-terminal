@@ -783,6 +783,11 @@ button {
   line-height: 16px;
 }
 
+.tab-chip.main-checkout {
+  background: var(--attention-bg);
+  color: var(--attention);
+}
+
 .tab-chip.ship.intent {
   background: #2c2552;
   color: var(--merged);

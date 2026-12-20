@@ -322,11 +322,70 @@ def test_a_change_is_remembered_with_the_process(tmp_path):
     run(tmp_path, body)
 
 
+def osc_states(*bodies: str) -> str:
+    return "".join(f"\x1b]7501;{body}\x1b\\" for body in bodies)
+
+
+def test_a_turn_nobody_typed_is_working_not_finished(tmp_path):
+    # Regression: a tab launched with its prompt and never typed in kept "finished" while
+    # a scheduled prompt had it working again. Captured from Claude Code 2.1.353.
+    async def body(rig: Rig) -> None:
+        live = rig.runner.add(make_tab(tmp_path))
+        rig.runner.receive(live, osc_states("state=working:app=claude-code"))
+        rig.runner.receive(live, osc_states("state=done:app=claude-code"))
+        await asyncio.sleep(0.01)
+        assert live.tab.attention == FINISHED
+        rig.runner.receive(live, osc_states("state=working:app=claude-code"))
+        await asyncio.sleep(0.01)
+        assert (live.status, live.tab.attention) == (WORKING, "")
+
+    run(tmp_path, body)
+
+
+def test_a_start_keeps_a_restored_tabs_flag(tmp_path):
+    # Codex reports idle, working, idle on every start, a resumed one included.
+    async def body(rig: Rig) -> None:
+        tab = make_tab(tmp_path, agents.CODEX)
+        tab.attention = FINISHED
+        live = rig.runner.add(tab)
+        rig.runner.receive(live, osc_states("state=idle", "state=working", "state=idle"))
+        await asyncio.sleep(0.01)
+        assert (live.status, tab.attention) == (IDLE, FINISHED)
+
+    run(tmp_path, body)
+
+
+def test_a_turn_with_a_background_task_finishes(tmp_path):
+    # Regression: the task's `clear:id=` read as Claude leaving, so the tab went to the
+    # shell and its `done` raised no flag. Captured from Claude Code 2.1.353.
+    async def body(rig: Rig) -> None:
+        live = rig.runner.add(make_tab(tmp_path))
+        rig.runner.input("t", "go\r")
+        rig.runner.receive(
+            live,
+            osc_states(
+                "state=working:app=claude-code",
+                "state=working:app=claude-code:id=bg9b0yx3m:title=U2xlZXA=",
+                "state=working:app=claude-code:msg=MSBzaGVsbCBzdGlsbCBydW5uaW5n",
+                "state=working:app=claude-code",
+                "state=clear:id=bg9b0yx3m",
+            ),
+        )
+        await asyncio.sleep(0.01)
+        assert live.status == WORKING
+        rig.runner.receive(live, osc_states("state=done:app=claude-code"))
+        await asyncio.sleep(0.01)
+        assert (live.status, live.tab.attention) == (IDLE, FINISHED)
+
+    run(tmp_path, body)
+
+
 def test_state_of_is_what_restore_reads(tmp_path):
     async def body(rig: Rig) -> None:
         live = rig.runner.add(make_tab(tmp_path))
         live.status = WORKING
         live.user_engaged = True
+        live.turned = True
         live.awaiting_trust = True
         live.drafting = True
         live.size = (30, 90)

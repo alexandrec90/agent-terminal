@@ -14,6 +14,7 @@ from agent_terminal.attention import (
     Presence,
     advance,
     clean_title,
+    finishes_a_turn,
     is_drafting,
     is_user_input,
     parse_program_state,
@@ -85,6 +86,10 @@ class TestParsing:
             ("7501;", None),
             ("0;state=idle", None),
             ("75010;state=idle", None),
+            ("7501;state=working:app=claude-code:msg=MSBzaGVsbCBzdGlsbCBydW5uaW5n", "working"),
+            # About a background task, not the agent (Claude Code 2.1.353).
+            ("7501;state=working:app=claude-code:id=bg9b0yx3m:title=U2xlZXA=", None),
+            ("7501;state=clear:id=bg9b0yx3m", None),
         ],
     )
     def test_program_state(self, payload, state):
@@ -207,8 +212,27 @@ class TestAdvance:
         # Codex reports idle, working, idle on every start, with nobody having answered.
         presence = Presence(status=STARTING, attention=kind)
         for state in ("idle", "working", "idle"):
-            presence = advance(presence, state, user_engaged=False)
+            presence = advance(presence, state, past_start=False)
         assert presence == Presence(status=IDLE, attention=kind)
+
+    def test_a_turn_nobody_typed_ends_the_finished_flag(self):
+        # A scheduled prompt firing after `done`: the tab is working, not finished.
+        presence = advance(Presence(IDLE, FINISHED), "working", past_start=True)
+        assert presence == Presence(status=WORKING)
+
+    @pytest.mark.parametrize(
+        ("presence", "state", "finishes"),
+        [
+            (Presence(status=WORKING), "done", True),
+            (Presence(BLOCKED, NEEDS_INPUT), "done", True),
+            (Presence(status=STARTING), "done", False),
+            (Presence(IDLE, FINISHED), "done", False),
+            (Presence(status=WORKING), "idle", False),
+            (Presence(status=WORKING), "blocked", False),
+        ],
+    )
+    def test_finishes_a_turn(self, presence, state, finishes):
+        assert finishes_a_turn(presence, state) is finishes
 
     def test_the_agent_leaving_ends_attention(self):
         assert advance(Presence(BLOCKED, attention=NEEDS_INPUT), "clear") == Presence(status=SHELL)

@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import logging
 import time
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from agent_terminal.attention import (
     NO_MODELS,
     SHELL,
     WORKING,
+    Presence,
 )
 from agent_terminal.local_models import ModelsHealth
 from agent_terminal.pty_session import PtyProcess, SpawnError
@@ -27,6 +29,7 @@ from agent_terminal.runner import (
     TabRunner,
     first_launch,
     judge_screen,
+    note_untyped_turn,
     restore_state,
     state_of,
     to_loop,
@@ -340,6 +343,58 @@ def test_a_turn_nobody_typed_is_working_not_finished(tmp_path):
         assert (live.status, live.tab.attention) == (WORKING, "")
 
     run(tmp_path, body)
+
+
+def test_a_restored_claude_tabs_first_untyped_turn_is_working(tmp_path, caplog):
+    # Regression (QA of #155): a tab restored flagged "finished", its Claude resumed and
+    # never typed in, kept "finished" through a turn a message from another session began.
+    # Claude reports only `idle` as it starts, fresh or resumed, so its first `working` is
+    # a turn. Captured from Claude Code 2.1.353 `--resume`.
+    async def body(rig: Rig) -> None:
+        tab = make_tab(tmp_path)
+        tab.attention = FINISHED
+        live = rig.runner.add(tab)
+        rig.runner.receive(live, osc_states("state=idle:app=claude-code"))
+        await asyncio.sleep(0.01)
+        assert (live.status, tab.attention) == (IDLE, FINISHED)
+        with caplog.at_level(logging.INFO, logger="agent_terminal.runner"):
+            rig.runner.receive(live, osc_states("state=working:app=claude-code"))
+            await asyncio.sleep(0.01)
+        assert (live.status, tab.attention) == (WORKING, "")
+        assert f"claude tab {tab.id} began a turn nobody typed while flagged finished, and shows working" in caplog.text
+
+    run(tmp_path, body)
+
+
+def test_a_typed_turn_or_an_unflagged_tab_logs_no_untyped_turn(tmp_path, caplog):
+    async def body(rig: Rig) -> None:
+        typed = make_tab(tmp_path)
+        typed.attention = FINISHED
+        live = rig.runner.add(typed)
+        unflagged = rig.runner.add(
+            Tab(id="u", project="demo", project_path=str(tmp_path), agent="claude", created_at=0.0)
+        )
+        with caplog.at_level(logging.INFO, logger="agent_terminal.runner"):
+            rig.runner.input(typed.id, "go\r")
+            rig.runner.receive(live, osc_states("state=working:app=claude-code"))
+            rig.runner.receive(unflagged, osc_states("state=working:app=claude-code"))
+            await asyncio.sleep(0.01)
+        assert "nobody typed" not in caplog.text
+
+    run(tmp_path, body)
+
+
+def test_note_untyped_turn_is_about_claude_tabs_alone(tmp_path, caplog):
+    flagged = Presence(IDLE, FINISHED, False)
+    after = Presence(WORKING, "", False)
+    with caplog.at_level(logging.INFO, logger="agent_terminal.runner"):
+        codex = LiveTab(tab=make_tab(tmp_path, agents.CODEX), session=None)
+        claude = LiveTab(tab=make_tab(tmp_path), session=None)
+        note_untyped_turn(codex, flagged, WORKING, after)
+        note_untyped_turn(claude, flagged, "done", after)
+        assert caplog.text == ""
+        note_untyped_turn(claude, flagged, WORKING, Presence(WORKING, FINISHED, False))
+    assert caplog.text.rstrip().endswith("while flagged finished, and shows finished")
 
 
 def test_a_start_keeps_a_restored_tabs_flag(tmp_path):

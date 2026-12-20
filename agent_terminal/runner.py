@@ -166,6 +166,19 @@ def note_untyped_turn(live: LiveTab, before: Presence, state: str, after: Presen
         )
 
 
+def note_dismissed_prompt(live: LiveTab, before: Presence, state: str, after: Presence) -> None:
+    """Log a prompt the user left unanswered (Escape), and what the tab shows then:
+    `checks/dismissed-prompt-stops-asking.toml` reads it. The trust screen is answered,
+    not dismissed, so it is not one."""
+    if state != attention.IDLE or before.status != attention.BLOCKED or live.awaiting_trust:
+        return
+    log.info(
+        "tab %s left a prompt unanswered, and shows %s",
+        live.tab.id,
+        after.attention or attention.IDLE,
+    )
+
+
 def first_launch(settings: Settings, live: LiveTab, prompt: str | None = None) -> agents.Launch:
     """The tab's start, or the step before it. `claude -w` in a folder not yet trusted
     exits instead of asking, so Claude runs plain to ask and `TabRunner._reopen` follows."""
@@ -511,6 +524,7 @@ class TabRunner:
         past_start = live.user_engaged or live.turned or agents.speaks_claude(tab)
         updated = attention.advance(current, state, past_start=past_start)
         note_untyped_turn(live, current, state, updated)
+        note_dismissed_prompt(live, current, state, updated)
         live.turned = live.turned or attention.finishes_a_turn(current, state)
         live.status = updated.status
         tab.attention = updated.attention
@@ -535,7 +549,7 @@ class TabRunner:
             return
         live.awaiting_trust = False
         # The screen's own `blocked` raised the flag, and the user has now answered it:
-        # `idle` alone never lowers a flag, so the tab would ask for input it has had.
+        # whatever state follows, the tab must not ask for input it has had.
         if live.tab.attention == attention.NEEDS_INPUT:
             live.tab.attention = attention.NO_ATTENTION
         if not live.worktree_after_trust:

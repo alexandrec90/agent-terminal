@@ -29,6 +29,7 @@ from agent_terminal.runner import (
     TabRunner,
     first_launch,
     judge_screen,
+    note_dismissed_prompt,
     note_untyped_turn,
     restore_state,
     state_of,
@@ -398,6 +399,41 @@ def test_note_untyped_turn_is_about_claude_tabs_alone(tmp_path, caplog):
         assert caplog.text == ""
         note_untyped_turn(claude, flagged, WORKING, Presence(WORKING, FINISHED, False))
     assert caplog.text.rstrip().endswith("while flagged finished, and shows finished")
+
+
+def test_a_question_dismissed_with_escape_stops_asking(tmp_path, caplog):
+    # Claude Code 2.1.353, captured: Escape on a question reports `blocked`, then `idle`.
+    question = "state=blocked:app=claude-code:kind=question:msg=YW5zd2Vy"
+
+    async def body(rig: Rig) -> None:
+        tab = make_tab(tmp_path)
+        live = rig.runner.add(tab)
+        rig.runner.receive(live, osc_states("state=working:app=claude-code", question))
+        await asyncio.sleep(0.01)
+        assert (live.status, tab.attention) == (BLOCKED, NEEDS_INPUT)
+        with caplog.at_level(logging.INFO, logger="agent_terminal.runner"):
+            rig.runner.input(tab.id, "\x1b")
+            rig.runner.receive(live, osc_states("state=idle:app=claude-code"))
+            await asyncio.sleep(0.01)
+        assert (live.status, tab.attention) == (IDLE, "")
+        assert f"tab {tab.id} left a prompt unanswered, and shows idle" in caplog.text
+
+    run(tmp_path, body)
+
+
+def test_note_dismissed_prompt_skips_the_trust_screen_and_other_moves(tmp_path, caplog):
+    blocked = Presence(BLOCKED, NEEDS_INPUT, False)
+    after = Presence(IDLE, "", False)
+    with caplog.at_level(logging.INFO, logger="agent_terminal.runner"):
+        live = LiveTab(tab=make_tab(tmp_path), session=None)
+        note_dismissed_prompt(live, Presence(WORKING, "", False), IDLE, after)
+        note_dismissed_prompt(live, blocked, "done", after)
+        live.awaiting_trust = True
+        note_dismissed_prompt(live, blocked, IDLE, after)
+        assert caplog.text == ""
+        live.awaiting_trust = False
+        note_dismissed_prompt(live, blocked, IDLE, Presence(IDLE, NEEDS_INPUT, False))
+    assert caplog.text.rstrip().endswith("left a prompt unanswered, and shows input")
 
 
 def test_a_start_keeps_a_restored_tabs_flag(tmp_path):

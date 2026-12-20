@@ -68,6 +68,8 @@ class LiveTab:
     status: str = attention.STARTING
     started_at: float = field(default_factory=time.time)
     user_engaged: bool = False
+    # The agent has finished a turn in this process: past its start, like `user_engaged`.
+    turned: bool = False
     # On the agent's trust screen. Claude reports `blocked` there; a state past it ends it.
     awaiting_trust: bool = False
     # Claude is running plain only to ask, and the tab's real start waits on the answer.
@@ -99,6 +101,7 @@ def state_of(live: LiveTab) -> dict[str, Any]:
         "status": live.status,
         "started_at": live.started_at,
         "user_engaged": live.user_engaged,
+        "turned": live.turned,
         "awaiting_trust": live.awaiting_trust,
         "worktree_after_trust": live.worktree_after_trust,
         "drafting": live.drafting,
@@ -112,6 +115,7 @@ def restore_state(live: LiveTab, state: dict[str, Any]) -> None:
     live.status = str(state.get("status", attention.STARTING))
     live.started_at = float(state.get("started_at", live.started_at))
     live.user_engaged = bool(state.get("user_engaged", False))
+    live.turned = bool(state.get("turned", False))
     live.awaiting_trust = bool(state.get("awaiting_trust", False))
     live.worktree_after_trust = bool(state.get("worktree_after_trust", False))
     live.drafting = bool(state.get("drafting", False))
@@ -489,7 +493,9 @@ class TabRunner:
         tab = live.tab
         live.used_at = time.monotonic()
         current = Presence(live.status, tab.attention, tab.parked)
-        updated = attention.advance(current, state, user_engaged=live.user_engaged)
+        past_start = live.user_engaged or live.turned
+        updated = attention.advance(current, state, past_start=past_start)
+        live.turned = live.turned or attention.finishes_a_turn(current, state)
         live.status = updated.status
         tab.attention = updated.attention
         tab.parked = updated.parked

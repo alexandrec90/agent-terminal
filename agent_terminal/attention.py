@@ -13,6 +13,13 @@ States seen from real sessions (Claude Code 2.1.318, Codex 0.166):
     done      turn finished
     error     turn failed (Codex)
     clear     the agent has gone; the shell is back
+
+A report with an `id` is about one of Claude's background tasks (a shell, a subagent, a
+monitor) and not about Claude: `working:id=...` as one starts, `clear:id=...` as it ends. A
+turn waiting on one reports plain `working` until it is over, and `done` only then.
+
+After `done`, Claude can start a turn nobody typed: a scheduled prompt fires, or a
+message from another session arrives. It reports plain `working` (Claude Code 2.1.353).
 """
 
 from __future__ import annotations
@@ -128,11 +135,14 @@ class OscScanner:
 
 
 def parse_program_state(payload: str) -> str | None:
-    """The `state` of a 7501 payload, or None if the payload is anything else."""
+    """The `state` of a 7501 payload about the agent, or None if the payload is anything
+    else: one about a background task of the agent's (it carries an `id`) included."""
     code, _, body = payload.partition(";")
     if code != PROGRAM_STATUS:
         return None
     fields = dict(part.partition("=")[::2] for part in body.split(":"))
+    if "id" in fields:
+        return None
     return fields.get("state") or None
 
 
@@ -173,15 +183,23 @@ def seen(attention: str) -> str:
     return NO_ATTENTION if attention == FINISHED else attention
 
 
-def advance(presence: Presence, state: str, *, user_engaged: bool = True) -> Presence:
+def finishes_a_turn(presence: Presence, state: str) -> bool:
+    """Whether this state ends a turn the agent was running, as against a session
+    starting up or a turn's second `done`."""
+    return state == "done" and presence.status in (WORKING, BLOCKED)
+
+
+def advance(presence: Presence, state: str, *, past_start: bool = True) -> Presence:
     """Apply one reported state. Only the agent stopping anew brings a parked tab back:
     the second `done` a turn sends, or a restored session settling, must not.
 
-    `user_engaged` says the user has typed in this process. `working` means they
-    answered only then: Codex reports it on every start, which must not cost a restored
-    tab the flag saying it was waiting on them."""
+    `past_start` says this process is past its start: the user has typed in it, or the
+    agent has finished a turn in it (`finishes_a_turn`). Only then is `working` real
+    work, which ends whatever the tab was flagged with: Codex reports it on every start,
+    which must not cost a restored tab its flag. A turn nobody typed, after one that
+    finished, must not leave the tab saying it is finished while it works."""
     if state == WORKING:
-        kept = NO_ATTENTION if user_engaged else presence.attention
+        kept = NO_ATTENTION if past_start else presence.attention
         return replace(presence, status=WORKING, attention=kept)
     if state in STOPPED_ON_USER:
         return Presence(status=BLOCKED, attention=NEEDS_INPUT, parked=False)

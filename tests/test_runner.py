@@ -361,7 +361,10 @@ def test_a_restored_claude_tabs_first_untyped_turn_is_working(tmp_path, caplog):
             rig.runner.receive(live, osc_states("state=working:app=claude-code"))
             await asyncio.sleep(0.01)
         assert (live.status, tab.attention) == (WORKING, "")
-        assert f"claude tab {tab.id} began a turn nobody typed while flagged finished, and shows working" in caplog.text
+        assert (
+            f"claude tab {tab.id} began a turn nobody typed while flagged finished, and shows working"
+            in caplog.text
+        )
 
     run(tmp_path, body)
 

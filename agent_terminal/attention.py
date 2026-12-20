@@ -22,6 +22,9 @@ After `done`, Claude can start a turn nobody typed: a scheduled prompt fires, or
 message from another session arrives. It reports plain `working` (Claude Code 2.1.353).
 As it starts, fresh or `--resume`d, Claude reports only `idle`: its first `working` is a
 turn too, where Codex's is part of its start.
+
+A prompt dismissed with Escape reports `blocked`, then only `idle`: no `done` follows
+(a Claude question, 2.1.353).
 """
 
 from __future__ import annotations
@@ -210,7 +213,9 @@ def advance(presence: Presence, state: str, *, past_start: bool = True) -> Prese
             return Presence(status=IDLE, attention=FINISHED, parked=False)
         return replace(presence, status=IDLE)
     if state == IDLE:
-        return replace(presence, status=IDLE)
+        # Straight from a prompt, `idle` is the prompt dismissed unanswered (Escape).
+        kept = NO_ATTENTION if presence.status == BLOCKED else presence.attention
+        return replace(presence, status=IDLE, attention=kept)
     if state == "clear":
         return replace(presence, status=SHELL, attention=NO_ATTENTION)
     return presence

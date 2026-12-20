@@ -207,6 +207,15 @@ class TestAdvance:
     def test_idle_does_not_answer_a_waiting_agent(self):
         assert advance(Presence(IDLE, attention=NEEDS_INPUT), "idle").attention == NEEDS_INPUT
 
+    def test_a_dismissed_prompt_stops_asking(self):
+        # Escape on Claude's question (2.1.353): `blocked:kind=question`, then only `idle`.
+        presence = advance(Presence(status=WORKING), "blocked")
+        assert advance(presence, "idle") == Presence(status=IDLE)
+
+    def test_a_dismissed_prompt_leaves_parking_alone(self):
+        presence = Presence(BLOCKED, NEEDS_INPUT, parked=True)
+        assert advance(presence, "idle") == Presence(status=IDLE, parked=True)
+
     @pytest.mark.parametrize("kind", [NEEDS_INPUT, FINISHED])
     def test_startup_working_does_not_clear_a_restored_tabs_attention(self, kind):
         # Codex reports idle, working, idle on every start, with nobody having answered.

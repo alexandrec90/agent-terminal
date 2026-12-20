@@ -8,7 +8,11 @@ from pathlib import Path
 import pytest
 from svg_reader import Element, parse
 
-SPRITE = Path(__file__).resolve().parent.parent / "agent_terminal" / "web" / "icons" / "ui.svg"
+WEB = Path(__file__).resolve().parent.parent / "agent_terminal" / "web"
+SPRITE = WEB / "icons" / "ui.svg"
+
+# `icon("name")` with a literal name; a name chosen at run time is not checked here.
+ICON_CALL = re.compile(r"""\bicon\(\s*["']([\w-]+)["']\s*\)""")
 
 ICONS = {
     "working",
@@ -58,8 +62,30 @@ def test_reader_refuses_a_tag_left_open() -> None:
         parse("<svg><g></g>")
 
 
+def test_reader_refuses_attributes_run_together() -> None:
+    """HTML reads this as two attributes; XML, and so WebView2, stops parsing there."""
+    with pytest.raises(ValueError, match="well-formed"):
+        parse('<svg><symbol id="folder"viewBox="0 0 16 16"></symbol></svg>')
+
+
+def test_reader_accepts_attributes_on_several_lines() -> None:
+    root = parse('<svg\n  xmlns="http://www.w3.org/2000/svg"\n  width="1"><path d="M0 0"/></svg>')
+    assert root.find("path").get("d") == "M0 0"
+
+
 def test_sprite_holds_every_icon_the_app_uses() -> None:
     assert set(symbols()) == ICONS
+
+
+def test_every_icon_the_page_names_is_in_the_sprite() -> None:
+    """A name the sprite lacks paints an empty 16px box, which no error reports."""
+    named = {
+        name
+        for script in WEB.glob("*.js")
+        for name in ICON_CALL.findall(script.read_text(encoding="utf-8"))
+    }
+    assert named
+    assert named <= ICONS
 
 
 @pytest.mark.parametrize("name", sorted(ICONS))

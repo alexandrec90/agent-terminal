@@ -20,6 +20,8 @@ turn waiting on one reports plain `working` until it is over, and `done` only th
 
 After `done`, Claude can start a turn nobody typed: a scheduled prompt fires, or a
 message from another session arrives. It reports plain `working` (Claude Code 2.1.353).
+As it starts, fresh or `--resume`d, Claude reports only `idle`: its first `working` is a
+turn too, where Codex's is part of its start.
 """
 
 from __future__ import annotations

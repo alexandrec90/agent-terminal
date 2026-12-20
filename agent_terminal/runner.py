@@ -153,6 +153,19 @@ def _settle(live: LiveTab, before: tuple[object, ...]) -> bool:
     return changed
 
 
+def note_untyped_turn(live: LiveTab, before: Presence, state: str, after: Presence) -> None:
+    """Log a turn nobody typed that a Claude tab began while flagged finished, and what
+    the tab shows then: `checks/claude-untyped-turn-shows-working.toml` reads it."""
+    if state != attention.WORKING or live.user_engaged or before.attention != attention.FINISHED:
+        return
+    if agents.speaks_claude(live.tab):
+        log.info(
+            "claude tab %s began a turn nobody typed while flagged finished, and shows %s",
+            live.tab.id,
+            after.attention or attention.WORKING,
+        )
+
+
 def first_launch(settings: Settings, live: LiveTab, prompt: str | None = None) -> agents.Launch:
     """The tab's start, or the step before it. `claude -w` in a folder not yet trusted
     exits instead of asking, so Claude runs plain to ask and `TabRunner._reopen` follows."""
@@ -493,8 +506,11 @@ class TabRunner:
         tab = live.tab
         live.used_at = time.monotonic()
         current = Presence(live.status, tab.attention, tab.parked)
-        past_start = live.user_engaged or live.turned
+        # Claude reports only `idle` as it starts, fresh or resumed (2.1.353), so its every
+        # `working` is a turn: a restored tab's first, begun by a message, included.
+        past_start = live.user_engaged or live.turned or agents.speaks_claude(tab)
         updated = attention.advance(current, state, past_start=past_start)
+        note_untyped_turn(live, current, state, updated)
         live.turned = live.turned or attention.finishes_a_turn(current, state)
         live.status = updated.status
         tab.attention = updated.attention

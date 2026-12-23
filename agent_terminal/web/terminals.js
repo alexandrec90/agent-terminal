@@ -47,6 +47,21 @@ function newLineKey(event, term) {
   return true;
 }
 
+// OSC 8 links, whose text need not be their address; `WebLinksAddon` sees only addresses
+// printed as text. Without this xterm asks, then opens a blank window, which WebView2 hands
+// to Windows as an `about:` link no app opens. Hovering shows where the link goes.
+function hyperlinks(host, openUrl) {
+  return {
+    activate: (_event, url) => openUrl(url, { hyperlink: true }),
+    hover: (_event, url) => {
+      host.title = url;
+    },
+    leave: () => {
+      host.title = "";
+    },
+  };
+}
+
 export class Terminals {
   constructor(container, { send, openUrl }) {
     this.container = container;
@@ -105,7 +120,8 @@ export class Terminals {
     host.className = "term-host";
     this.container.append(host);
     const { rows, cols } = this.dimensions();
-    const term = new Terminal({ ...OPTIONS, rows, cols });
+    const linkHandler = hyperlinks(host, this.openUrl);
+    const term = new Terminal({ ...OPTIONS, rows, cols, linkHandler });
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
     term.loadAddon(new WebLinksAddon((_event, url) => this.openUrl(url)));

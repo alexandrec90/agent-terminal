@@ -1,0 +1,21 @@
+# An acceptance check (devkit's `scripts/acceptance.py`, `.claude/rules/local-e2e.md`).
+#
+# The app logs each hyperlink the owner clicks in a tab and whether Windows took its
+# address to open, so the owner's own clicks are what this measures.
+
+request = "I'm not sure if this is a terminal issue but when claude gives me a url and I click on it, I get the \"do you want to navigate\" prompt. I click ok. Then I get the message \"get an app to open this about link\" with only option being to open microsoft store."
+symptom = "Clicking a link Claude printed asked \"Do you want to navigate\", and OK had Windows look for an app for an `about:` link instead of opening the page (2026-12-23)."
+asked = "2026-12-23"
+on = "DESKTOP-ML5F3PJ"
+# Nothing to judge until the owner has clicked links in their own tabs.
+case = "hyperlinks_clicked"
+
+run = [
+  '"{python}" "{checkout}\checks\terminal_links.py" "{home}\AppData\Local\AgentTerminal\agent-terminal.log"',
+]
+
+[measure.hyperlinks_clicked]
+min = 3
+
+[measure.hyperlinks_not_opened]
+max = 0

@@ -123,7 +123,7 @@ const send = connect(onMessage, () => {
 });
 const terminals = new Terminals(document.getElementById("terminals"), {
   send,
-  openUrl: (url) => send({ type: "open_url", url }),
+  openUrl: (url, details) => send({ type: "open_url", url, ...details }),
 });
 
 const sidebarWidth = new SidebarWidth(

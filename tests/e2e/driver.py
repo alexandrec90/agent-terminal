@@ -265,6 +265,24 @@ class Window:
     async def click(self, selector: str) -> None:
         await self.js(f"document.querySelector({json.dumps(selector)}).click()")
 
+    async def hover_at(self, selector: str, dx: int, dy: int) -> tuple[float, float]:
+        """Move the real pointer to `dx`, `dy` from an element's corner. Returns the point."""
+        box = await self.js(
+            f"(() => {{ const box = document.querySelector({json.dumps(selector)})"
+            ".getBoundingClientRect(); return {x: box.left, y: box.top}; })()"
+        )
+        x, y = box["x"] + dx, box["y"] + dy
+        await self._call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+        return x, y
+
+    async def click_at(self, selector: str, dx: int, dy: int) -> None:
+        """Click with the real pointer, for what only follows it, as a terminal's links do."""
+        x, y = await self.hover_at(selector, dx, dy)
+        for kind in ("mousePressed", "mouseReleased"):
+            await self._call(
+                "Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1
+            )
+
     async def right_click(self, selector: str) -> None:
         await self.js(
             f"document.querySelector({json.dumps(selector)}).dispatchEvent("

@@ -73,7 +73,10 @@ class DesktopRequests:
         url = message["url"]
         if not is_web_url(url):
             raise ValueError(f"refusing to open {url!r}")
-        await self._loop.run_in_executor(None, self._desktop.open_url, url)
+        opened = await self._loop.run_in_executor(None, self._desktop.open_url, url)
+        if message.get("hyperlink"):
+            # Read by `checks/terminal_links.py`. The address stays out of the log.
+            log.info("hyperlink clicked in a tab, opened: %s", "yes" if opened else "no")
 
     async def _on_copy(self, message: dict[str, Any]) -> None:
         text = str(message["text"])

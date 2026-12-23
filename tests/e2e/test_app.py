@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 from driver import GIT_IDENTITY, App, Window, claude_home, missing_shell
-from fake_agent import PROMPT
+from fake_agent import LINK_TEXT, LINK_URL, PROMPT
 
 from agent_terminal import clipboard
 
@@ -1594,6 +1594,39 @@ def test_right_click_leaves_the_paste_to_an_agent_tracking_the_mouse(tmp_path):
         )
         await window.right_click(".term-host.shown .xterm")
         assert "paste" not in await window.js("window.__sent")
+
+    scenario(tmp_path, body)
+
+
+def test_a_link_the_agent_printed_opens_without_xterms_prompt(tmp_path):
+    """xterm's own handler asks, then opens a blank window, which Windows was handed as an
+    `about:` link that no app opens."""
+
+    async def body(_app: App, window: Window) -> None:
+        tab = await open_tab(window, "alpha")
+        await window.type_into(tab, "link\r")
+        screen = f"window.__agentTerminal.screen({json.dumps(tab)})"
+        await window.wait(f"{screen}.startsWith({json.dumps(LINK_TEXT)})", "the link")
+        # The request is recorded and kept from the app, which would open a real browser.
+        await window.js(
+            "(() => { window.__asked = []; window.__opened = [];"
+            " window.confirm = (text) => { window.__asked.push(text); return false; };"
+            " const send = WebSocket.prototype.send;"
+            " WebSocket.prototype.send = function (data) { const message = JSON.parse(data);"
+            " if (message.type !== 'open_url') return send.call(this, data);"
+            " window.__opened.push(message); }; })()"
+        )
+        await window.click_at(".term-host.shown .xterm-screen", 30, 8)
+        await window.wait("window.__opened.length + window.__asked.length", "the click to land")
+        assert await window.js("window.__asked") == []
+        assert await window.js("window.__opened") == [
+            {"type": "open_url", "url": LINK_URL, "hyperlink": True}
+        ]
+        # The text can hide the address, so hovering shows it, and leaving clears it.
+        title = "document.querySelector('.term-host.shown').title"
+        await window.wait(f"{title} === {json.dumps(LINK_URL)}", "the address on hover")
+        await window.hover_at(".term-host.shown .xterm-screen", 30, 200)
+        await window.wait(f"{title} === ''", "the address to go")
 
     scenario(tmp_path, body)
 

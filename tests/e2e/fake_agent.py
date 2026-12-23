@@ -17,6 +17,8 @@ ESC = "\x1b"
 ST = f"{ESC}\\"
 REPLY_TIMEOUT_SECONDS = 5
 PROMPT = "\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT}"
+LINK_URL = "https://example.com/from-the-agent"
+LINK_TEXT = "the page to open"
 
 
 def emit(text: str) -> None:
@@ -131,6 +133,9 @@ def main() -> int:
         elif command == "mouse":
             # Mouse tracking with SGR reports, as Claude Code's fullscreen view asks for.
             emit(f"{ESC}[?1000h{ESC}[?1006h")
+        elif command == "link":
+            # An OSC 8 hyperlink, as Claude Code prints one, on the screen's first row.
+            emit(f"{ESC}[2J{ESC}[H{ESC}]8;;{LINK_URL}{ST}{LINK_TEXT}{ESC}]8;;{ST}\r\n")
         elif command == "quit":
             status("working")
             emit(f"{ESC}]7501;state=clear{ST}")

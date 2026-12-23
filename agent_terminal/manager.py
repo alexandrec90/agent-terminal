@@ -23,6 +23,7 @@ from agent_terminal.project_requests import ProjectRequests
 from agent_terminal.scaffold import NewProjectRequests
 from agent_terminal.prs import Gh
 from agent_terminal.runner import LiveTab, RunnerEvents, TabRunner
+from agent_terminal.runner_local import release_worktrees
 from agent_terminal.sessions import LocalSessions, SessionSource
 from agent_terminal.settings import Settings
 from agent_terminal.sleeper import Sleeper, SleeperLinks
@@ -247,6 +248,7 @@ class TabManager:
         stopping = [self._loop.create_task(self.runner.close(tab_id)) for tab_id in gone]
         self._on_changed()
         await asyncio.gather(*stopping)
+        await self._loop.run_in_executor(None, release_worktrees, leaving)
 
     async def _on_activate(self, message: dict[str, Any]) -> None:
         arriving = self._tab(message["id"]).id

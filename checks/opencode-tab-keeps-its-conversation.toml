@@ -1,0 +1,27 @@
+# An acceptance check (devkit's `scripts/acceptance.py`, `.claude/rules/local-e2e.md`).
+#
+# The app logs the session each returning OpenCode tab was opened on. This holds every
+# such line of the owner's own tabs against OpenCode's own database, which says which
+# folder each conversation was really held in.
+
+request = "Reopening the app, an OpenCode tab in a worktree of its own takes up its own conversation again once something was sent there (promised by #149)."
+symptom = "2026-12-22, robo QA on OpenCode 1.19.6: a worktree tab that had been sent 2 prompts came back without its conversation after another OpenCode tab in the same repository's main folder had been used. `opencode --continue` takes the repository's newest session, not the folder's: in an intact worktree that opened the other tab's conversation. The tab first seen was on OpenCode's empty start screen, its worktree having been removed while it was open."
+asked = "2026-12-22"
+on = "DESKTOP-ML5F3PJ"
+# Nothing to judge until the owner reopens an OpenCode tab that had a conversation.
+case = "opencode_returns"
+
+run = [
+  '"{python}" "{checkout}\checks\opencode_returns.py" "{home}\AppData\Local\AgentTerminal\agent-terminal.log" "{home}\.local\share\opencode\opencode.db"',
+]
+
+# Off while the owner has never run OpenCode on that PC: it has no database there.
+owner_switch = [
+  '"{python}" "{checkout}\checks\opencode_returns.py" --switch "{home}\.local\share\opencode\opencode.db"',
+]
+
+[measure.opencode_returns]
+min = 1
+
+[measure.lost_conversations]
+max = 0

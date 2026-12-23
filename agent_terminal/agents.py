@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
+from agent_terminal import opencode
 from agent_terminal.settings import Settings
 from agent_terminal.store import Tab
 
@@ -242,11 +243,11 @@ def _if_present(flag: str, path: Path) -> list[str]:
 
 
 def continues_in_its_tree(tab: Tab) -> bool:
-    """Whether an OpenCode or Aider tab has a conversation to take up again. Both resume
-    only "the last session in this folder" (`--continue`, `--restore-chat-history`), never
-    one named, so only a tab in a worktree of its own can: in a shared folder two tabs
-    would trade conversations. `updated_at` is set once the user has set the tool going,
-    so a tree where nothing was ever sent starts afresh."""
+    """Whether an OpenCode or Aider tab has a conversation to take up again. Neither says
+    which session a tab began, so what resumes is its folder's last one (`opencode.py`,
+    `--restore-chat-history`), and only a tab in a worktree of its own can: in a shared
+    folder two tabs would trade conversations. `updated_at` is set once the user has set
+    the tool going, so a tree where nothing was ever sent starts afresh."""
     tree_is_its_own = tab.worktree and bool(tab.cwd) and Path(str(tab.cwd)).is_dir()
     return tree_is_its_own and tab.updated_at is not None
 
@@ -264,8 +265,9 @@ def local_launch(tab: Tab, settings: Settings, prompt: str | None = None) -> Lau
     if client == OPENCODE_CLIENT:
         config = configs / OPENCODE_CONFIG
         env = {"OPENCODE_CONFIG": str(config)} if config.is_file() else {}
-        argv = [settings.opencode_command, *(["--continue"] if resumes else [])]
-        return Launch(cwd, argv, resumes=resumes, env=env)
+        session = opencode.resume_arguments(settings.opencode_database, cwd) if resumes else []
+        argv = [settings.opencode_command, *session]
+        return Launch(cwd, argv, resumes=bool(session), env=env)
     if client == AIDER_CLIENT:
         argv = [
             settings.aider_command,

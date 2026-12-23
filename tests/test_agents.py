@@ -1,5 +1,7 @@
 import base64
+import contextlib
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -19,7 +21,17 @@ def settings(tmp_path: Path) -> Settings:
         codex_home=tmp_path / "codex",
         # Never the machine's own: offline-ai installs its configs there on a real PC.
         local_clients_dir=tmp_path / "no-clients",
+        opencode_database=tmp_path / "opencode.db",
     )
+
+
+def opencode_sessions(settings: Settings, *rows: tuple[str, str, int]) -> None:
+    """OpenCode's record, holding `(id, folder, last used)`: its columns that are read."""
+    with contextlib.closing(sqlite3.connect(settings.opencode_database)) as database, database:
+        database.execute(
+            "CREATE TABLE session (id, directory, parent_id, time_updated, time_archived)"
+        )
+        database.executemany("INSERT INTO session VALUES (?, ?, NULL, ?, NULL)", rows)
 
 
 def make_tab(tmp_path: Path, agent: str, **fields) -> Tab:
@@ -441,9 +453,12 @@ class TestLocalLaunch:
         )
 
     def test_opencode_resumes_its_own_worktrees_conversation(self, tmp_path, settings, clients):
+        # OpenCode 1.19.6's `--continue` takes the repository's newest session, whichever
+        # folder held it.
+        opencode_sessions(settings, ("ses_own", str(tmp_path), 1), ("ses_main", "C:/repo", 2))
         tab = local_tab(tmp_path, "opencode", worktree=True, cwd=str(tmp_path), updated_at=5.0)
         launch = agents.launch_for(tab, settings)
-        assert launch.argv == ["opencode", "--continue"]
+        assert launch.argv == ["opencode", "--session", "ses_own"]
         assert launch.resumes
 
     def test_a_worktree_where_nothing_was_sent_starts_afresh(self, tmp_path, settings, clients):

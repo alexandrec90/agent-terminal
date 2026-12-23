@@ -47,6 +47,14 @@ def test_a_moved_offline_ai_store_moves_its_clients_too(monkeypatch, tmp_path):
     assert module.default_local_clients_dir() == tmp_path / "clients"
 
 
+def test_opencodes_record_follows_the_xdg_folders(monkeypatch, tmp_path):
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    home = Path.home() / ".local" / "share" / "opencode" / "opencode.db"
+    assert module.default_opencode_database() == home
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    assert module.default_opencode_database() == tmp_path / "opencode" / "opencode.db"
+
+
 def test_the_local_tool_is_chosen_in_the_environment(monkeypatch):
     monkeypatch.setenv("AGENT_TERMINAL_LOCAL_CLIENT", "opencode")
     monkeypatch.setenv("AGENT_TERMINAL_LOCAL_ROUTER_URL", "http://127.0.0.1:9999")

@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from agent_terminal import close_guard, local_sessions
+from agent_terminal import close_guard, gitinfo, local_sessions
 from agent_terminal import manager as module
 from agent_terminal.attention import FINISHED, NEEDS_INPUT, NO_ATTENTION
 from agent_terminal.desktop import Desktop, is_web_url
@@ -257,6 +257,21 @@ async def test_a_local_tool_gets_a_worktree_cut_for_it_and_keeps_its_tool(rig):
     rig.settings.local_client = "aider"
     # The tab opened on OpenCode, and stays on it whatever the setting says now.
     assert rig.manager.runner.live[tab["id"]].tab.local_client == "opencode"
+
+
+@run
+async def test_a_cut_worktree_is_locked_until_its_tab_is_closed(rig):
+    # devkit's reaper took a clean, unlocked tree from under an open OpenCode tab.
+    rig.make_repository()
+    rig.settings.local_client = "opencode"
+    rig.manager.runner._models = answered_by("fallback")
+    await rig.hello()
+    tab = await rig.create(agent="local", worktree=True)
+    listed = ("worktree", "list", "--porcelain")
+    assert "locked agent-terminal tab" in gitinfo.run_git(rig.repo, *listed)
+    await rig.manager.handle({"type": "close", "id": tab["id"]})
+    assert "locked agent-terminal tab" not in gitinfo.run_git(rig.repo, *listed)
+    assert Path(tab["cwd"]).is_dir()
 
 
 @run

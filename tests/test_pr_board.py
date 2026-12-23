@@ -489,10 +489,10 @@ async def test_a_tab_on_the_trunk_needs_no_lookup_to_land(rig):
     assert rig.board.tab_fields(tab)["land"] == "create"
 
 
-@run
-async def test_a_tab_whose_worktree_was_reaped_offers_to_land_where_its_session_went(rig):
-    # The harness reaped the tab's worktree after a land, and the session carried on in
-    # the checkout it hung off, on a new branch, with work not committed yet.
+def reaped_tab(rig: Rig, folder_kept: bool = False) -> Tab:
+    """A tab whose worktree was reaped after a land, its session gone on in the checkout
+    it hung off, on a new branch, with work not committed yet. `folder_kept`: as Windows
+    keeps, emptied, a folder some process stands in."""
     skill = rig.repository / ".claude" / "skills" / "land" / "SKILL.md"
     skill.parent.mkdir(parents=True)
     skill.write_text("land")
@@ -502,16 +502,54 @@ async def test_a_tab_whose_worktree_was_reaped_offers_to_land_where_its_session_
     git(rig.repository, "switch", "--create", "later-work")
     (rig.repository / "changed.txt").write_text("x")
     reaped = rig.repository / ".claude" / "worktrees" / "reaped"
+    if folder_kept:
+        reaped.mkdir(parents=True)
     tab = rig.tab(reaped)
     tab.session_id = "s-1"
     transcript = claude_transcript_dir(rig.settings.claude_home, reaped) / "s-1.jsonl"
     transcript.parent.mkdir(parents=True)
     moved = {"type": "user", "cwd": str(rig.key()), "gitBranch": "later-work"}
     transcript.write_text(json.dumps(moved) + "\n", encoding="utf-8")
+    tab.worktree = True
+    return tab
 
+
+@run
+async def test_a_tab_whose_worktree_was_reaped_offers_to_land_where_its_session_went(rig):
+    tab = reaped_tab(rig)
     await rig.board.scan()
     await rig.board.check_delivery()
     assert rig.board.tab_fields(tab)["land"] == "create"
+
+
+@run
+async def test_a_reaped_worktree_whose_folder_windows_kept_is_reaped_all_the_same(rig):
+    # A restored tab's agent runs in its worktree. Git, looking up from the empty folder
+    # left there, answers for the main checkout.
+    tab = reaped_tab(rig, folder_kept=True)
+    await rig.board.scan()
+    await rig.board.check_delivery()
+    fields = rig.board.tab_fields(tab)
+    assert (fields["land"], fields["branch"]) == ("create", "later-work")
+
+
+def test_what_a_tab_offers_once_its_worktree_is_gone_is_logged_once(tmp_path, caplog):
+    expected: list[str] = []
+
+    @run
+    async def look_twice(rig):
+        tab = reaped_tab(rig)
+        await rig.board.scan()
+        await rig.board.check_delivery()
+        await rig.board.check_delivery()
+        expected.append(
+            f"tab t lost its worktree {tab.cwd}, went on in {rig.key()}"
+            " with create to ship, and offers create"
+        )
+
+    with caplog.at_level("INFO", logger="agent_terminal.removed_worktrees"):
+        look_twice(tmp_path)
+    assert caplog.messages == expected
 
 
 @run

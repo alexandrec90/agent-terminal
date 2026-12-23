@@ -17,6 +17,8 @@ HEAD_BRANCH_PREFIX = "ref: refs/heads/"
 GITDIR_PREFIX = "gitdir:"
 FIRST_COMMIT_MESSAGE = "Initial commit"
 COMMIT_HASH = re.compile(r"[0-9a-f]{7,64}")
+# Where in a repository its agents' worktrees are cut.
+WORKTREES_DIR = Path(".claude") / "worktrees"
 
 
 class GitError(Exception):
@@ -60,6 +62,18 @@ def in_main_checkout(folder: Path) -> bool:
     """Whether `folder` is in a repository's main checkout, not one of its worktrees."""
     found = git_dir(folder)
     return found is not None and found.parent.name != "worktrees"
+
+
+def folder_stands(folder: Path) -> bool:
+    """Whether `folder` is there to work in. What is left of a removed worktree is not:
+    Windows keeps a folder some process runs in, emptied of all git had there, and git
+    then looks upward from it and answers for the main checkout."""
+    if not folder.is_dir():
+        return False
+    for candidate in (folder, *folder.parents):
+        if candidate.parent.parts[-2:] == WORKTREES_DIR.parts:
+            return (candidate / ".git").exists()
+    return True
 
 
 def current_branch(folder: Path) -> str | None:
@@ -141,7 +155,6 @@ def worktrees(repository: Path) -> dict[str, Path]:
         return {}
 
 
-WORKTREES_DIR = Path(".claude") / "worktrees"
 # What `claude -w` names a worktree's branch, after the worktree's own name.
 WORKTREE_BRANCH_PREFIX = "worktree-"
 DEFAULT_BRANCH_REF = "origin/HEAD"

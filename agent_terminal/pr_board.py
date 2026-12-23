@@ -28,6 +28,7 @@ from agent_terminal.folders import display_name
 from agent_terminal.projects import list_projects
 from agent_terminal.prompts import Prompt, find_prompt
 from agent_terminal.prs import Gh, GhError, GhMissing, PullRequest, is_settled
+from agent_terminal.removed_worktrees import RemovedWorktrees
 from agent_terminal.session_branch import TRUNK_BRANCHES, SessionBranches
 from agent_terminal.settings import Settings
 from agent_terminal.store import Tab
@@ -82,9 +83,9 @@ def read_tab_facts(tab: Tab, sessions: SessionBranches | None = None) -> TabFact
     there now."""
     tree = agents.tab_tree(tab)
     folder = sessions.folder(tab) if sessions is not None else None
-    if folder is not None and not folder.is_dir():
+    if folder is not None and not gitinfo.folder_stands(folder):
         folder = None
-    moved_to = folder if folder is not None and not tree.is_dir() else None
+    moved_to = folder if folder is not None and not gitinfo.folder_stands(tree) else None
     tree = moved_to or tree
     # Only the session's own record says it left its worktree: a new worktree tab reads
     # as the project's folder until Claude Code has made the worktree.
@@ -178,6 +179,7 @@ class PrBoard:
         self._delivery = DeliveryReader(settings.devkit_root, APP_ROOT)
         self._progress: dict[str, Progress] = {}
         self._delivery_started = self._delivery_stored = 0
+        self._removed = RemovedWorktrees(self._sessions, self._delivery)
         # Tabs whose agent was asked to land and has not been caught up with since.
         self._landing: set[str] = set()
         self._ask = GhAsker(loop)
@@ -353,6 +355,13 @@ class PrBoard:
         if progress != self._progress:
             self._progress = progress
             self._links.changed()
+
+        def pr_of(repository: Path | None, branch: str | None) -> tuple[bool, PullRequest | None]:
+            known = self.pr_known(TabFacts(repository=repository, branch=branch))
+            return known, self.pr_for(repository, branch)
+
+        tabs = self._links.tabs()
+        await self._loop.run_in_executor(None, self._removed.look, tabs, progress, pr_of)
 
     def hold_land(self, tab_id: str) -> None:
         """Offer no land on a tab whose agent is landing: when it is done, its work reads

@@ -45,6 +45,30 @@ def linked(repository, tmp_path):
     return tree
 
 
+class TestFolderStands:
+    def test_a_worktree_and_its_subfolders_do(self, repository):
+        tree = gitinfo.add_worktree(repository, "calm-otter")
+        below = tree / "sub"
+        below.mkdir()
+        assert gitinfo.folder_stands(tree)
+        assert gitinfo.folder_stands(below)
+
+    def test_a_folder_that_is_not_there_does_not(self, tmp_path):
+        assert not gitinfo.folder_stands(tmp_path / "gone")
+
+    def test_what_windows_keeps_of_a_removed_worktree_does_not(self, repository):
+        tree = gitinfo.add_worktree(repository, "calm-otter")
+        git(repository, "worktree", "remove", "--force", "--force", str(tree))
+        below = tree / "sub"
+        below.mkdir(parents=True)
+        assert not gitinfo.folder_stands(tree)
+        assert not gitinfo.folder_stands(below)
+
+    def test_a_folder_that_was_never_a_worktree_does(self, repository, tmp_path):
+        assert gitinfo.folder_stands(repository)
+        assert gitinfo.folder_stands(tmp_path)
+
+
 class TestInMainCheckout:
     def test_the_checkout_and_its_subfolders_are(self, repository):
         below = repository / "sub"

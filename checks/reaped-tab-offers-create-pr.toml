@@ -1,0 +1,22 @@
+# An acceptance check (devkit's `scripts/acceptance.py`, `.claude/rules/local-e2e.md`).
+#
+# The app logs, for each of the owner's own tabs whose worktree was removed while it was
+# open, the folder its session went on in, what that folder has to ship, and what the tab
+# offers. This counts the tabs left with work to ship and no button for it.
+
+request = "A tab whose worktree was reaped offers \"Create PR\" for the work it went on with (promised by #149)."
+symptom = "2026-12-23, robo QA on real Claude tabs in d2r-tools: a tab the app had brought back after a restart had its worktree removed, and its session went on in another worktree with an uncommitted file. Over 2 minutes and one more restart it never offered Create PR. Windows had kept the removed worktree's folder, empty, because the tab's Claude ran in it. A tab that did not run in its folder offered Create PR within 40 seconds."
+asked = "2026-12-23"
+on = "DESKTOP-ML5F3PJ"
+# Nothing to judge until a worktree is removed under an open tab that goes on working.
+case = "removed_worktrees_with_work"
+
+run = [
+  '"{python}" "{checkout}\checks\removed_worktrees.py" "{home}\AppData\Local\AgentTerminal\agent-terminal.log"',
+]
+
+[measure.removed_worktrees_with_work]
+min = 1
+
+[measure.work_without_a_button]
+max = 0

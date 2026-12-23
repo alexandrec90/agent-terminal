@@ -198,9 +198,24 @@ class TestClaudeLaunch:
     def test_a_tree_that_exists_already_is_started_in_not_cut_again(self, tmp_path, settings):
         tree = tmp_path / "demo" / ".claude" / "worktrees" / "calm-otter"
         tree.mkdir(parents=True)
+        (tree / ".git").write_text("gitdir: elsewhere")
         tab = make_tab(tmp_path, CLAUDE, session_id="abc", worktree=True, cwd=str(tree))
         launch = agents.claude_launch(tab, settings)
         assert launch == agents.Launch(str(tree), ["claude", "--session-id", "abc"])
+
+    def test_the_folder_windows_kept_of_a_removed_tree_is_not_started_in(self, tmp_path, settings):
+        # Empty, inside the main checkout: whatever ran there would change that instead.
+        kept = tmp_path / "demo" / ".claude" / "worktrees" / "calm-otter"
+        kept.mkdir(parents=True)
+        fields = {"worktree": True, "cwd": str(kept), "updated_at": 5.0}
+        write_claude_session(settings, "begun")
+        claude = make_tab(tmp_path, CLAUDE, session_id="begun", **fields)
+        codex = make_tab(tmp_path, CODEX, session_id="abc", **fields)
+        aider = local_tab(tmp_path, "aider", **fields)
+        for tab in (claude, codex, aider):
+            assert agents.launch_for(tab, settings).cwd == tab.project_path
+        assert agents.app_cuts_worktree(aider)
+        assert not agents.continues_in_its_tree(aider)
 
     def test_a_removed_tree_is_cut_afresh(self, tmp_path, settings):
         gone = str(tmp_path / "gone")
@@ -217,6 +232,7 @@ class TestClaudeLaunch:
     def test_a_worktree_session_resumes_inside_the_worktree(self, tmp_path, settings):
         worktree = tmp_path / "demo" / ".claude" / "worktrees" / "calm-otter"
         worktree.mkdir(parents=True)
+        (worktree / ".git").write_text("gitdir: elsewhere")
         write_claude_session(settings, "abc")
         tab = make_tab(tmp_path, CLAUDE, session_id="abc", worktree=True, cwd=str(worktree))
         launch = agents.claude_launch(tab, settings)

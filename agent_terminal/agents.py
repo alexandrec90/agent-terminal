@@ -17,6 +17,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from agent_terminal import opencode
+from agent_terminal.gitinfo import folder_stands
 from agent_terminal.settings import Settings
 from agent_terminal.store import Tab
 
@@ -108,7 +109,7 @@ def app_cuts_worktree(tab: Tab) -> bool:
     tree that was cut and has since been removed is cut afresh, as `claude -w` does."""
     if tab.agent != LOCAL or speaks_claude(tab) or not tab.worktree:
         return False
-    return not (tab.cwd and Path(tab.cwd).is_dir())
+    return not (tab.cwd and folder_stands(Path(tab.cwd)))
 
 
 def local_worktree_name() -> str:
@@ -191,11 +192,11 @@ def claude_launch(tab: Tab, settings: Settings, prompt: str | None = None) -> La
     if claude_session_exists(settings.claude_home, session_id):
         # `-w` would be taken as a request for a checkout, so resume from inside it.
         tree = tab.cwd or claude_session_tree(settings.claude_home, session_id)
-        cwd = tree if tree and Path(tree).is_dir() else tab.project_path
+        cwd = tree if tree and folder_stands(Path(tree)) else tab.project_path
         argv = [*command, "--resume", session_id]
         return Launch(cwd, [*argv, prompt] if prompt else argv, resumes=True)
     args = [*command, "--session-id", session_id]
-    if tab.cwd and Path(tab.cwd).is_dir():
+    if tab.cwd and folder_stands(Path(tab.cwd)):
         # Its tree exists already: a PR's, or one a tab closed before its first message.
         return Launch(tab.cwd, args)
     if tab.worktree:
@@ -218,7 +219,7 @@ def claude_trust_launch(tab: Tab, settings: Settings) -> Launch:
 def codex_launch(tab: Tab, settings: Settings) -> Launch:
     """Resume the tab's session if it has one, otherwise start it."""
     if tab.session_id:
-        cwd = tab.cwd if tab.cwd and Path(tab.cwd).is_dir() else tab.project_path
+        cwd = tab.cwd if tab.cwd and folder_stands(Path(tab.cwd)) else tab.project_path
         return Launch(cwd, [settings.codex_command, "resume", tab.session_id], resumes=True)
     args = [settings.codex_command]
     if tab.worktree:
@@ -248,7 +249,7 @@ def continues_in_its_tree(tab: Tab) -> bool:
     `--restore-chat-history`), and only a tab in a worktree of its own can: in a shared
     folder two tabs would trade conversations. `updated_at` is set once the user has set
     the tool going, so a tree where nothing was ever sent starts afresh."""
-    tree_is_its_own = tab.worktree and bool(tab.cwd) and Path(str(tab.cwd)).is_dir()
+    tree_is_its_own = tab.worktree and bool(tab.cwd) and folder_stands(Path(str(tab.cwd)))
     return tree_is_its_own and tab.updated_at is not None
 
 
@@ -259,7 +260,7 @@ def local_launch(tab: Tab, settings: Settings, prompt: str | None = None) -> Lau
     client = tab.local_client or CLAUDE_CLIENT
     if client == CLAUDE_CLIENT:
         return claude_launch(tab, settings, prompt)
-    cwd = tab.cwd if tab.cwd and Path(tab.cwd).is_dir() else tab.project_path
+    cwd = tab.cwd if tab.cwd and folder_stands(Path(tab.cwd)) else tab.project_path
     configs = settings.local_clients_dir
     resumes = continues_in_its_tree(tab)
     if client == OPENCODE_CLIENT:

@@ -70,7 +70,7 @@ only the endpoint's name.
 | `AGENT_TERMINAL_LOCAL_CLIENT` | Runs | Worktree | Resumes | Sleeps | Status |
 | --- | --- | --- | --- | --- | --- |
 | `claude` (the default) | `claude --settings <clients>\claude-code\settings.json` | Claude Code cuts it (`-w`) | yes, by session id | yes | OSC 7501, as any Claude Code |
-| `opencode` | `opencode`, with `OPENCODE_CONFIG` at `<clients>\opencode\opencode.json` | this app cuts it | in its own worktree (`--continue`) | no | from its output going quiet |
+| `opencode` | `opencode`, with `OPENCODE_CONFIG` at `<clients>\opencode\opencode.json` | this app cuts it | in its own worktree (`--session`) | no | from its output going quiet |
 | `aider` | `aider --config <clients>\aider\.aider.conf.yml` | this app cuts it | in its own worktree (`--restore-chat-history`) | no | from its output going quiet |
 | any other command line | that, as written | this app cuts it | no | no | from its output going quiet |
 
@@ -82,15 +82,18 @@ own. A tab keeps the tool it opened with if the setting changes.
 Aider have no `--worktree` of their own, so for them the app runs `git worktree add`
 itself, laid out as `claude -w` lays out its own: `.claude/worktrees/local-<id>` on branch
 `worktree-local-<id>`, from origin's default branch (HEAD for a repository with no
-origin). A tree removed since is cut afresh at the next start. Making a worktree needs no
+origin). It stays locked, as Claude's do, until **×** forgets the tab, so nothing cleans it
+up while the tab is open. A tree removed since is cut afresh at the next start. Making a worktree needs no
 model, but the tab waits for its models before doing anything, so none is cut while they
 are down.
 
-**Resuming.** OpenCode and Aider continue only "the last session in this folder", never
-a named one. In a worktree of its own that is the tab's own conversation, so the tab
-takes it up again once you have sent it anything; in a shared folder it could be another
-tab's, so it starts afresh there. Neither tool was installed when this was written: the
-two flags are from their documentation, not a captured run.
+**Resuming.** Neither OpenCode nor Aider says which session a tab began, so a tab takes up
+the last one held in its folder. In a worktree of its own that is the tab's own
+conversation, so the tab takes it up again once you have sent it anything; in a shared
+folder it could be another tab's, so it starts afresh there. OpenCode's own `--continue`
+means the repository's newest session rather than the folder's, so the app reads
+OpenCode's record (`~/.local/share/opencode/opencode.db`, `XDG_DATA_HOME` first) and names
+the session. Both were seen working on OpenCode 1.19.6 and Aider 0.86.2.
 
 **A session stays with what it began on.** Each session id a local tab starts is written
 to `local-sessions.json` in the data directory, and every way of reopening a Claude Code

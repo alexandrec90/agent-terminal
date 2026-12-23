@@ -40,6 +40,12 @@ def default_local_clients_dir() -> Path:
     return (Path(override) if override else Path("C:/offline-ai")) / "clients"
 
 
+def default_opencode_database() -> Path:
+    """OpenCode's record of its sessions. It follows the XDG folders on Windows too."""
+    base = os.environ.get("XDG_DATA_HOME")
+    return (Path(base) if base else Path.home() / ".local" / "share") / "opencode" / "opencode.db"
+
+
 class Settings(BaseSettings):
     """The paths and commands the app runs against."""
 
@@ -59,6 +65,8 @@ class Settings(BaseSettings):
     # command line, run as written. A tab keeps the choice it was opened with.
     local_client: str = "claude"
     opencode_command: str = "opencode"
+    # Read, never written, for the session a returning tab takes up (`opencode.py`).
+    opencode_database: Path = Field(default_factory=default_opencode_database)
     aider_command: str = "aider"
     # offline-ai's per-tool configs: `claude-code/settings.json`, `opencode/opencode.json`,
     # `aider/.aider.conf.yml`. Which model, server or provider answers is theirs to say.

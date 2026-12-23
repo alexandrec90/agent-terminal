@@ -4,8 +4,9 @@ import subprocess
 from pathlib import Path
 from typing import cast
 
+from agent_terminal import gitinfo
 from agent_terminal.runner import LiveTab
-from agent_terminal.runner_local import cut_worktree
+from agent_terminal.runner_local import cut_worktree, release_worktrees
 from agent_terminal.sessions import Session
 from agent_terminal.store import Tab
 
@@ -48,6 +49,25 @@ def test_a_local_tool_gets_its_worktree_and_starts_its_conversation_afresh(tmp_p
     assert tree.is_dir()
     # Whatever was said in the removed tree is gone with it.
     assert live.tab.updated_at is None
+
+
+def test_only_the_worktrees_this_app_cut_are_unlocked(tmp_path):
+    repo = repository(tmp_path)
+    claudes = tmp_path / "claudes"
+    git(repo, "worktree", "add", "--lock", str(claudes))
+    live = live_tab(repo)
+    assert cut_worktree(live) == ""
+    # Claude locks its own, and one never cut or already gone stops nothing.
+    others = [
+        live_tab(repo, "claude", cwd=str(claudes)).tab,
+        live_tab(repo).tab,
+        live_tab(repo, cwd=str(tmp_path / "gone")).tab,
+    ]
+    release_worktrees([*others, live.tab])
+    listed = gitinfo.run_git(repo, "worktree", "list", "--porcelain").split("\n\n")
+    assert [entry.split("\n")[0] for entry in listed if "\nlocked" in entry] == [
+        f"worktree {claudes.as_posix()}"
+    ]
 
 
 def test_nothing_is_cut_for_a_tab_that_needs_none(tmp_path):

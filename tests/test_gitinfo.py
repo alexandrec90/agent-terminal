@@ -177,6 +177,16 @@ class TestAddWorktree:
         assert (tree / "new.txt").is_file()
         assert not (clone / "new.txt").exists()
 
+    def test_locked_until_it_is_unlocked(self, repository):
+        tree = gitinfo.add_worktree(repository, "local-ab12")
+        with pytest.raises(GitError):
+            gitinfo.run_git(repository, "worktree", "remove", str(tree))
+        gitinfo.unlock_worktree(repository, tree)
+        with pytest.raises(GitError):
+            gitinfo.unlock_worktree(repository, tree)
+        gitinfo.run_git(repository, "worktree", "remove", str(tree))
+        assert not tree.exists()
+
     def test_a_name_taken_is_gits_refusal(self, repository):
         gitinfo.add_worktree(repository, "local-ab12")
         with pytest.raises(GitError):

@@ -18,6 +18,7 @@ from agent_terminal import agents, attention, gitinfo, local_models
 from agent_terminal.local_models import ModelsHealth
 from agent_terminal.quiet import QuietWatch
 from agent_terminal.settings import Settings
+from agent_terminal.store import Tab
 
 if TYPE_CHECKING:
     from agent_terminal.runner import LiveTab, RunnerEvents
@@ -79,6 +80,19 @@ def cut_worktree(live: LiveTab) -> str:
     # A new tree holds no conversation: nothing sent there yet.
     tab.updated_at = None
     return ""
+
+
+def release_worktrees(closed: list[Tab]) -> None:
+    """Unlock the worktrees this app cut for tabs now closed, so they can be reaped once
+    their work is merged. Blocking: git. One already removed or unlocked is only logged."""
+    for tab in closed:
+        if tab.agent != agents.LOCAL or agents.speaks_claude(tab) or not (tab.worktree and tab.cwd):
+            continue
+        project = Path(tab.project_path)
+        try:
+            gitinfo.unlock_worktree(gitinfo.main_checkout(project) or project, Path(tab.cwd))
+        except gitinfo.GitError as exc:
+            log.info("did not unlock the worktree of tab %s: %s", tab.id, exc)
 
 
 class QuietReader:

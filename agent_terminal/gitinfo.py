@@ -145,6 +145,7 @@ WORKTREES_DIR = Path(".claude") / "worktrees"
 # What `claude -w` names a worktree's branch, after the worktree's own name.
 WORKTREE_BRANCH_PREFIX = "worktree-"
 DEFAULT_BRANCH_REF = "origin/HEAD"
+LOCK_REASON = "agent-terminal tab"
 
 
 def worktree_base(repository: Path) -> str:
@@ -160,11 +161,20 @@ def worktree_base(repository: Path) -> str:
 def add_worktree(repository: Path, name: str) -> Path:
     """Cut a worktree as `claude -w` lays its own out: `.claude/worktrees/<name>` on a new
     branch `worktree-<name>`, so whatever lists and removes Claude's (devkit's
-    `agent-worktree.py`) treats it as one of them. Raises `GitError` with git's words."""
+    `agent-worktree.py`) treats it as one of them. Raises `GitError` with git's words.
+
+    Locked, as Claude's are while in use: devkit's reaper otherwise takes a clean tree
+    with no Claude session in it, even from under an open tab."""
     tree = repository / WORKTREES_DIR / name
-    branch = WORKTREE_BRANCH_PREFIX + name
-    run_git(repository, "worktree", "add", "-b", branch, str(tree), worktree_base(repository))
+    branch = ("-b", WORKTREE_BRANCH_PREFIX + name)
+    lock = ("--lock", "--reason", LOCK_REASON)
+    run_git(repository, "worktree", "add", *lock, *branch, str(tree), worktree_base(repository))
     return tree
+
+
+def unlock_worktree(repository: Path, tree: Path) -> None:
+    """Let `tree` be removed again. Raises `GitError`, as for one not locked."""
+    run_git(repository, "worktree", "unlock", str(tree))
 
 
 def commit_everything(folder: Path) -> None:

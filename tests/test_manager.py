@@ -271,7 +271,7 @@ async def test_a_cut_worktree_is_locked_until_its_tab_is_closed(rig):
     assert "locked agent-terminal tab" in gitinfo.run_git(rig.repo, *listed)
     await rig.manager.handle({"type": "close", "id": tab["id"]})
     assert "locked agent-terminal tab" not in gitinfo.run_git(rig.repo, *listed)
-    assert Path(tab["cwd"]).is_dir()
+    assert await asyncio.to_thread(Path(tab["cwd"]).is_dir)
 
 
 @run

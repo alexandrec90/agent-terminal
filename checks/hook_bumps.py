@@ -1,0 +1,51 @@
+"""Whether Dependabot's pre-commit PRs came grouped, from the repository's own PR list.
+
+Run by the acceptance check beside it: `python hook_bumps.py <checkout>`, which prints
+`name = value` lines. It only reads. Stdlib only. Tested in `tests/test_hook_bumps_check.py`.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from collections.abc import Iterable, Mapping
+
+# When the group by name reached main (#172).
+GROUPED_SINCE = "2026-12-24T09:06:36Z"
+BRANCH = "dependabot/pre_commit/"
+GROUP = BRANCH + "minor-and-patch-"
+# Left out of the group on purpose: its releases are mostly majors.
+ON_ITS_OWN = "/pre-commit-hooks-"
+
+
+def report(prs: Iterable[Mapping[str, str]]) -> list[str]:
+    heads = [
+        pr["headRefName"]
+        for pr in prs
+        if pr["createdAt"] > GROUPED_SINCE
+        and pr["headRefName"].startswith(BRANCH)
+        and ON_ITS_OWN not in pr["headRefName"]
+    ]
+    alone = [head for head in heads if not head.startswith(GROUP)]
+    return [f"hook_bumps = {len(heads)}", f"hook_bumps_left_out_of_the_group = {len(alone)}"]
+
+
+def main(argv: list[str]) -> int:
+    listed = subprocess.run(
+        [
+            *("gh", "pr", "list", "--state", "all", "--limit", "200"),
+            *("--author", "app/dependabot", "--json", "headRefName,createdAt"),
+        ],
+        cwd=argv[0],
+        capture_output=True,
+        encoding="utf-8",
+        timeout=60,
+        check=True,
+    )
+    print("\n".join(report(json.loads(listed.stdout))))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

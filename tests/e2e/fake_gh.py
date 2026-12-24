@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -110,6 +111,10 @@ def api(args: list[str]) -> int:
     if args[:1] != ["graphql"]:
         print(f"fake gh does not know api {args}", file=sys.stderr)
         return 2
+    if hang := os.environ.get("FAKE_GH_HANG_SECONDS"):
+        # GitHub is slow to answer.
+        log(["api", "graphql"])
+        time.sleep(float(hang))
     nodes = sorted(
         (
             {name: r[name] for name in ("url", "createdAt", "headRefName")}

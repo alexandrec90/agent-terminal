@@ -1,0 +1,21 @@
+# An acceptance check (devkit's `scripts/acceptance.py`, `.claude/rules/local-e2e.md`).
+#
+# The restart helper logs each update it runs and how it ended, so the owner's own presses
+# of Update are what this measures.
+
+request = "The app's Update button runs `uv sync` with the Python in the checkout's own `.venv`. [...] Without the file, `uv sync` keeps the `.venv` it finds. (#167: an update onto that change completes, rather than failing on a file in use)"
+symptom = "QA of #167 (2026-12-24): Update, pressed in a window on the commit before it, ended in `Update failed at uv sync --all-extras`: `.venv/Scripts/agent-terminal.exe` was in use by another process, 6 s after the window had closed. The closed app was still running, waiting for a `gh` call."
+asked = "2026-12-24"
+on = "DESKTOP-ML5F3PJ"
+# Nothing to judge until the owner has pressed Update in a window that has the fix.
+case = "updates"
+
+run = [
+  '"{python}" "{checkout}\checks\app_updates.py" "{home}\AppData\Local\AgentTerminal\agent-terminal.log"',
+]
+
+[measure.updates]
+min = 2
+
+[measure.updates_blocked_by_a_file_in_use]
+max = 0

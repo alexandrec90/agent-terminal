@@ -10,6 +10,7 @@ from agent_terminal import relaunch as module
 from agent_terminal.instance import acquire_instance_lock
 from agent_terminal.relaunch import (
     MACHINE_ENVIRONMENT,
+    UPDATING,
     USER_ENVIRONMENT,
     UpdateResult,
     apply_update,
@@ -237,7 +238,8 @@ def test_parse_args(tmp_path):
     assert args.update is False
 
 
-def test_main_updates_records_and_starts_the_app(tmp_path, monkeypatch):
+def test_main_updates_records_and_starts_the_app(tmp_path, monkeypatch, caplog):
+    caplog.set_level("INFO")
     monkeypatch.setenv("AGENT_TERMINAL_DATA_DIR", str(tmp_path))
     started: list[list[str]] = []
     monkeypatch.setattr(module, "spawn_detached", lambda argv, _cwd: started.append(argv) or 1)
@@ -253,6 +255,7 @@ def test_main_updates_records_and_starts_the_app(tmp_path, monkeypatch):
     assert record["ok"] is True
     assert record["detail"] == "aaa → bbb"
     assert started[0][1:] == ["-m", "agent_terminal"]
+    assert UPDATING in caplog.messages, "`checks/app_updates.py` counts updates by this line"
 
 
 def test_an_update_with_nothing_to_pull_names_the_commit_it_restarted_on():

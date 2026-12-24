@@ -40,6 +40,8 @@ STEP_TIMEOUT_SECONDS = 600
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MACHINE_ENVIRONMENT = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 USER_ENVIRONMENT = "Environment"
+# Read by `checks/app_updates.py`.
+UPDATING = "the app has exited; updating"
 
 Run = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -61,7 +63,7 @@ def wait_for_exit(
     acquire: Callable[[Path], IO[str] | None] = acquire_instance_lock,
     sleep: Callable[[float], None] = time.sleep,
 ) -> bool:
-    """Wait until the app has let go of its instance lock, which it does last."""
+    """Wait until the app's process has ended, which is what frees its instance lock."""
     waited = 0.0
     while waited < timeout:
         held = acquire(lock_file)
@@ -209,6 +211,7 @@ def main(argv: list[str] | None = None) -> int:
     if path:
         os.environ["PATH"] = path
     if args.update:
+        log.info(UPDATING)
         before = head_commit(args.checkout)
         result = apply_update(args.checkout, settings.update_branch, settings.update_log_file)
         after = head_commit(args.checkout)

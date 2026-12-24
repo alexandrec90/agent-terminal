@@ -15,17 +15,15 @@ from collections.abc import Iterable, Mapping
 GROUPED_SINCE = "2026-12-24T09:06:36Z"
 BRANCH = "dependabot/pre_commit/"
 GROUP = BRANCH + "minor-and-patch-"
-# Left out of the group on purpose: its releases are mostly majors.
-ON_ITS_OWN = "/pre-commit-hooks-"
 
 
 def report(prs: Iterable[Mapping[str, str]]) -> list[str]:
+    """Every hook counts: the group takes them all by name (`pre-commit-hooks` since #174),
+    majors included, so any hook's PR of its own is one the group failed to take."""
     heads = [
         pr["headRefName"]
         for pr in prs
-        if pr["createdAt"] > GROUPED_SINCE
-        and pr["headRefName"].startswith(BRANCH)
-        and ON_ITS_OWN not in pr["headRefName"]
+        if pr["createdAt"] > GROUPED_SINCE and pr["headRefName"].startswith(BRANCH)
     ]
     alone = [head for head in heads if not head.startswith(GROUP)]
     return [f"hook_bumps = {len(heads)}", f"hook_bumps_left_out_of_the_group = {len(alone)}"]

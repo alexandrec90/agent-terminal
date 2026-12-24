@@ -6,7 +6,8 @@ request = "Dependabot: a `pre-commit` entry for `/`, weekly, with minor and patc
 symptom = "QA of #167 (2026-12-24): Dependabot's first run put ruff-pre-commit's minor, v0.16.0 to v0.17.8, in a PR of its own (#168) and logged `Nothing to update for Dependency Group: 'minor-and-patch'`."
 asked = "2026-12-24"
 on = "DESKTOP-900MT6F"
-# Nothing to judge until a grouped hook next has a release.
+# Nothing to judge until a hook next has a release. Every hook counts, `pre-commit-hooks`
+# included: the group has taken them all since #174, so none may arrive in a PR of its own.
 case = "hook_bumps"
 
 run = [

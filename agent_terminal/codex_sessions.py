@@ -45,17 +45,21 @@ def parse_rollout_head(line: str) -> CodexRollout | None:
 
 def recent_rollouts(codex_home: Path, since: float) -> list[CodexRollout]:
     """Rollouts begun after `since`, oldest first. Only files written since then are
-    opened: `sessions/` holds every conversation the machine has had."""
+    opened: `sessions/` holds every conversation the machine has had.
+
+    The file's own time gets the skew too: Windows stamps files from a clock up to a tick
+    behind `time.time()`, so one written just after `since` can look older than it."""
+    earliest = since - ROLLOUT_CLOCK_SKEW_SECONDS
     found: list[CodexRollout] = []
     for path in (codex_home / "sessions").glob("*/*/*/rollout-*.jsonl"):
         try:
-            if path.stat().st_mtime < since:
+            if path.stat().st_mtime < earliest:
                 continue
             with path.open(encoding="utf-8") as handle:
                 rollout = parse_rollout_head(handle.readline())
         except OSError:
             continue
-        if rollout and rollout.started_at >= since - ROLLOUT_CLOCK_SKEW_SECONDS:
+        if rollout and rollout.started_at >= earliest:
             found.append(rollout)
     return sorted(found, key=lambda rollout: rollout.started_at)
 

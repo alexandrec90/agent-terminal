@@ -82,6 +82,13 @@ class TestRollouts:
         assert path.exists()
         assert recent_rollouts(settings.codex_home, since=2000.0) == []
 
+    def test_a_file_stamped_a_clock_tick_before_the_tab_is_opened(self, settings):
+        """NTFS stamps a file from a clock up to a tick (16 ms) behind `time.time()`, so
+        one written just after the tab began can look older than it."""
+        write_rollout(settings, "new", rollout_head("new", "C:\\w"), mtime=2000.0 - 0.016)
+        found = recent_rollouts(settings.codex_home, since=2000.0)
+        assert [r.session_id for r in found] == ["new"]
+
     def test_no_sessions_directory(self, settings):
         assert recent_rollouts(settings.codex_home, since=0.0) == []
 

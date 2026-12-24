@@ -43,6 +43,7 @@ class Rig:
         run_dir.mkdir()
         (run_dir / "main.ps1").write_text("", encoding="utf-8")
         self.sent: list[dict[str, Any]] = []
+        self.told = asyncio.Event()
         self.scripts: list[str] = []
         self.result: int | Exception = 0
         self.router: bytes | Exception = json.dumps({"endpoints": {"chat": CHAIN}}).encode()
@@ -50,12 +51,16 @@ class Rig:
         self.now = 0.0
         self.power = ModelPower(
             Settings(local_clients_dir=tmp_path / "clients", local_router_url="http://router"),
-            self.sent.append,
+            self.emit,
             asyncio.get_running_loop(),
             elevated=self.elevated,
             get=self.get,
             clock=lambda: self.now,
         )
+
+    def emit(self, message: dict[str, Any]) -> None:
+        self.sent.append(message)
+        self.told.set()
 
     def elevated(self, script: str) -> int:
         self.scripts.append(script)
@@ -238,8 +243,7 @@ def test_with_no_model_here_there_is_nothing_to_switch(tmp_path, router):
 async def test_a_reloaded_page_is_told_again(rig):
     ask = rig.power.handlers()["model_power"]
     await ask({})
-    while not rig.sent:
-        await asyncio.sleep(0.01)
+    await asyncio.wait_for(rig.told.wait(), timeout=10)
     await ask({})
     assert len(rig.sent) == 2
     assert rig.sent[0] == rig.sent[1]

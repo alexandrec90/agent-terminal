@@ -21,7 +21,12 @@ from agent_terminal.codex_sessions import CodexSessionFinder
 from agent_terminal.local_models import ModelsHealth
 from agent_terminal.pty_session import SpawnError
 from agent_terminal.quiet import QuietWatch
-from agent_terminal.runner_local import QuietReader, cut_worktree, wait_for_models
+from agent_terminal.runner_local import (
+    QuietReader,
+    cut_worktree,
+    release_worktrees,
+    wait_for_models,
+)
 from agent_terminal.sessions import Session, SessionSource, Survivor
 from agent_terminal.settings import Settings
 from agent_terminal.store import Tab
@@ -393,6 +398,10 @@ class TabRunner:
             return
         if agents.app_cuts_worktree(tab):
             failed = await self._loop.run_in_executor(None, cut_worktree, live)
+            if not self.is_open(live):
+                # Closed during the cut: the close found no worktree yet to let go of.
+                await self._loop.run_in_executor(None, release_worktrees, [tab])
+                return
             if failed:
                 self._events.output(tab.id, f"Could not make a worktree: {failed}\r\n")
                 live.status = attention.EXITED
@@ -400,6 +409,8 @@ class TabRunner:
                 return
             self._events.changed()  # the tab's folder, which the page and the save show
         launch = await self._loop.run_in_executor(None, first_launch, self._settings, live, prompt)
+        if not self.is_open(live):
+            return
         if live.awaiting_trust:
             # The page drew the tab before this was known, and nothing else is bound to
             # tell it: the PR board's scan, which usually did, emits only what changed.

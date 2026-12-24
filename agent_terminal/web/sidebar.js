@@ -209,8 +209,14 @@ function draggableGroup(section, head, entry, paths, actions) {
   );
 }
 
+// What a tab wants of the user. One waiting for its models wants nothing yet: what its last
+// window saved is about a session that is not back, and would hide what it waits on.
+function attentionOf(tab) {
+  return tab.status === "no-models" ? "" : tab.attention;
+}
+
 function needsInput(tab) {
-  return tab.awaiting_trust || tab.attention === "input";
+  return tab.awaiting_trust || attentionOf(tab) === "input";
 }
 
 function tabClasses(tab, activeId) {
@@ -220,14 +226,14 @@ function tabClasses(tab, activeId) {
   if (tab.id === activeId) classes.push("active");
   if (tab.parked) classes.push("parked");
   else if (needsInput(tab)) classes.push("attention", "input");
-  else if (tab.attention === "finished") classes.push("attention", "finished");
+  else if (attentionOf(tab) === "finished") classes.push("attention", "finished");
   return classes.join(" ");
 }
 
 function statusWord(tab) {
   if (tab.parked) return "for later";
   if (tab.awaiting_trust) return "trust this folder to go on";
-  return ATTENTION_TEXT[tab.attention] ?? STATUS_TEXT[tab.status];
+  return ATTENTION_TEXT[attentionOf(tab)] ?? STATUS_TEXT[tab.status];
 }
 
 // ---- Filtering ----
@@ -307,7 +313,7 @@ function stateIcon(tab) {
   if (tab.status === "asleep") return "asleep";
   if (tab.parked) return "parked";
   if (needsInput(tab) || tab.status === "blocked") return "input";
-  if (tab.attention === "finished") return "finished";
+  if (attentionOf(tab) === "finished") return "finished";
   if (tab.status === "exited") return "exited";
   if (tab.status === "working") return "working";
   return null;
@@ -493,7 +499,7 @@ function foldedSummary(entry) {
   if (entry.tabs.some((tab) => !tab.parked && needsInput(tab))) {
     summary.classList.add("input");
     summary.title = "A session in here needs your input";
-  } else if (entry.tabs.some((tab) => !tab.parked && tab.attention === "finished")) {
+  } else if (entry.tabs.some((tab) => !tab.parked && attentionOf(tab) === "finished")) {
     summary.classList.add("finished");
     summary.title = "A session in here has finished";
   }

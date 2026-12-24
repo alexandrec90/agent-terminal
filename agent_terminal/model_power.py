@@ -42,6 +42,8 @@ POLL_SECONDS = 10.0
 STARTING_POLL_SECONDS = 3.0
 # offline-ai's own limit for a model to load, `serve.py wait`.
 START_LIMIT_SECONDS = 15 * 60.0
+# Logged as the page is told; read by `checks/local_waits.py`.
+MODEL_LINE = "this PC's model: %s"
 
 
 @dataclass(frozen=True)
@@ -231,4 +233,5 @@ class ModelPower:
         }
         if message != self._sent:
             self._sent = message
+            log.info(MODEL_LINE, self._state if self._server else "none here")
             self._emit(message)

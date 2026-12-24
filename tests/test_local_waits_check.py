@@ -1,0 +1,82 @@
+"""The acceptance check's reading of a window held up by a local tab (`checks/local_waits.py`)."""
+
+import datetime as dt
+import importlib.util
+from pathlib import Path
+
+from agent_terminal.model_power import MODEL_LINE
+
+SCRIPT = Path(__file__).resolve().parents[1] / "checks" / "local_waits.py"
+spec = importlib.util.spec_from_file_location("local_waits_check", SCRIPT)
+assert spec is not None and spec.loader is not None
+check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(check)
+
+NOW = dt.datetime(2026, 12, 24, 12, 0)
+WAITING = "local tab t1: models unavailable: No model behind 'chat' is running."
+# The app's own wording, so a rewording there breaks this.
+TOLD = MODEL_LINE % "off"
+
+
+def line(clock: str, text: str, day: str = "2026-12-24") -> str:
+    return f"{day} {clock},123 INFO agent_terminal.x: {text}\n"
+
+
+def opened(clock: str, day: str = "2026-12-24") -> str:
+    return line(clock, r"restoring 1 tabs from C:\data\state.json", day)
+
+
+def values(*lines: str, since: dt.datetime | None = None) -> tuple[int, ...]:
+    return tuple(int(row.split(" = ")[1]) for row in check.report(lines, NOW, since))
+
+
+def test_a_page_told_at_once_did_not_freeze():
+    log = [opened("10:00:00"), line("10:00:01", WAITING), line("10:00:03", TOLD)]
+    assert values(*log) == (1, 0)
+
+
+def test_a_page_told_only_once_the_models_were_back_froze():
+    log = [opened("10:00:00"), line("10:00:01", WAITING), line("10:01:45", TOLD)]
+    assert values(*log) == (1, 1)
+
+
+def test_a_page_never_told_froze():
+    log = [opened("10:00:00"), line("10:00:01", WAITING)]
+    assert values(*log) == (1, 1)
+    assert values(*log, line("10:05:00", "app closing"), opened("10:06:00")) == (1, 1)
+
+
+def test_a_start_over_at_once_says_nothing():
+    closed = line("10:00:09", "app closing")
+    assert values(opened("10:00:00"), line("10:00:01", WAITING), closed, opened("10:01:00")) == (
+        0,
+        0,
+    )
+
+
+def test_a_start_with_no_tab_waiting_is_no_case():
+    later = line("11:00:00", WAITING)
+    assert values(opened("10:00:00"), line("10:00:02", TOLD), later) == (0, 0)
+
+
+def test_only_starts_since_the_install_count():
+    log = [opened("10:00:00"), line("10:00:01", WAITING), "Traceback\n"]
+    assert values(*log, since=dt.datetime(2026, 12, 24, 11, 0)) == (0, 0)
+    assert values(opened("10:00:00", "2026-11-01"), line("10:00:01", WAITING, "2026-11-01")) == (
+        0,
+        0,
+    )
+
+
+def test_main_reads_the_log_and_counts_nothing_without_one(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("DEVKIT_ACCEPTANCE_SINCE", raising=False)
+    log = tmp_path / "agent-terminal.log"
+    assert check.main([str(log)]) == 0
+    assert "starts_with_a_local_tab_waiting = 0" in capsys.readouterr().out
+    yesterday = (dt.datetime.now() - dt.timedelta(days=1)).strftime("%Y-%m-%d")
+    log.write_text(opened("10:00:00", yesterday) + line("10:00:01", WAITING, yesterday), "utf-8")
+    assert check.main([str(log)]) == 0
+    assert "starts_that_froze = 1" in capsys.readouterr().out
+    monkeypatch.setenv("DEVKIT_ACCEPTANCE_SINCE", dt.datetime.now().astimezone().isoformat())
+    assert check.main([str(log)]) == 0
+    assert "starts_that_froze = 0" in capsys.readouterr().out

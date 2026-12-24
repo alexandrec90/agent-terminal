@@ -13,6 +13,7 @@ import pytest
 from agent_terminal.elevate import DeclinedError
 from agent_terminal.local_models import Reply
 from agent_terminal.model_power import (
+    MODEL_LINE,
     START_LIMIT_SECONDS,
     ModelPower,
     Server,
@@ -237,6 +238,18 @@ def test_with_no_model_here_there_is_nothing_to_switch(tmp_path, router):
         assert rig.scripts == []
 
     run(body)(tmp_path)
+
+
+def test_what_the_page_is_told_is_logged(tmp_path, caplog):
+    async def go() -> None:
+        rig = Rig(tmp_path)
+        await rig.power.handlers()["model_power"]({})
+        await asyncio.wait_for(rig.told.wait(), timeout=10)
+        rig.power.stop()
+
+    with caplog.at_level("INFO"):
+        asyncio.run(go())
+    assert MODEL_LINE % "off" in caplog.messages
 
 
 @run

@@ -199,6 +199,17 @@ def test_closing_what_never_started_is_harmless(harness):
     assert harness.killed == []
 
 
+def test_closed_while_it_was_starting_it_is_killed_once_it_is_up(harness):
+    def spawn(*_args) -> PtyProcess:
+        harness.session.close()
+        return harness.process
+
+    harness.session._spawn = spawn
+    harness.start()
+    assert harness.killed == [1234]
+    harness.process.finish(0)
+
+
 def fake_winpty(spawn):
     class Fake:
         class WinptyError(Exception):

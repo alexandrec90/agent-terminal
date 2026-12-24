@@ -114,6 +114,8 @@ class PtySession:
         """Spawn the process. Raises `SpawnError`, for the caller to show on the tab."""
         self._process = self._spawn(argv, cwd, env, size)
         threading.Thread(target=self._read_loop, name="pty-reader", daemon=True).start()
+        if self._closing:
+            self.close()  # closed during the spawn, when there was no process yet to end
 
     def _read_loop(self) -> None:
         process = self._process

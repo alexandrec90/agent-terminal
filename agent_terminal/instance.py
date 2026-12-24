@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
+import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import IO
 
@@ -36,6 +39,29 @@ def acquire_instance_lock(path: Path) -> IO[str] | None:
         handle.close()
         return None
     return handle
+
+
+def end_process_within(
+    seconds: float, code: int, end: Callable[[int], None] = os._exit
+) -> threading.Timer:
+    """End this process with `code` once `seconds` have passed, if it is still here.
+
+    Python waits at exit for every worker thread, and one may be reading from `gh` or the
+    network for a minute. The grace is for the ones finishing a write to disk. A daemon, so
+    a process that ends sooner by itself is not kept for it."""
+
+    def give_up() -> None:
+        # Daemons too: a pool's workers take that from the thread that started them, and
+        # Python joins them at exit all the same.
+        others = {threading.current_thread(), threading.main_thread()}
+        waiting = [t.name for t in threading.enumerate() if t not in others]
+        log.info("still busy %g s after closing; ending anyway: %s", seconds, waiting)
+        end(code)
+
+    timer = threading.Timer(seconds, give_up)
+    timer.daemon = True
+    timer.start()
+    return timer
 
 
 def focus_running_window() -> bool:

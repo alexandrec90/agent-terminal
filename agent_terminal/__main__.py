@@ -9,11 +9,16 @@ import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from agent_terminal.close_guard import guard_window
 from agent_terminal.desktop import Desktop
-from agent_terminal.instance import WINDOW_TITLE, acquire_instance_lock, focus_running_window
+from agent_terminal.instance import (
+    WINDOW_TITLE,
+    acquire_instance_lock,
+    end_process_within,
+    focus_running_window,
+)
 from agent_terminal.server import Backend
 from agent_terminal.settings import Settings
 from agent_terminal.taskbar import brand_window, claim_process_identity
@@ -30,6 +35,11 @@ APP_ICON = Path(__file__).resolve().parent / "web" / "icons" / "app.ico"
 # The process runs as pythonw.exe, and without an AppUserModelID of its own the taskbar
 # files the window under that executable and shows Python's icon, not APP_ICON.
 APP_ID = "AgentTerminal.App"
+EXIT_GRACE_SECONDS = 2.0
+# The instance lock, never closed: Windows drops it when the process has really ended. The
+# restart helper waits on it before `uv sync` replaces `agent-terminal.exe`, which stays
+# open for as long as this process runs.
+HELD_LOCKS: list[IO[str]] = []
 
 
 def claim_taskbar_identity() -> bool:
@@ -105,6 +115,7 @@ def main() -> int:
     if lock is None:
         focus_running_window()
         return 0
+    HELD_LOCKS.append(lock)
     claim_process_identity()
     settings.pid_file.write_text(str(os.getpid()), encoding="utf-8")
     picker = FolderPicker()
@@ -114,17 +125,19 @@ def main() -> int:
         close_window=lambda: close_window(picker),
         checkout=app_checkout(),
     )
+    code = 1
     try:
         backend.start()
         run_window(backend.url, picker, backend.busy_tabs, settings.debug_port)
+        code = 0
     except Exception:
         log.exception("agent terminal failed")
         raise
     finally:
         # On this thread, after the window: the process must not exit mid-save.
         backend.stop()
-        lock.close()
-    return 0
+        end_process_within(EXIT_GRACE_SECONDS, code)
+    return code
 
 
 if __name__ == "__main__":

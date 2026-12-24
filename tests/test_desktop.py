@@ -17,6 +17,7 @@ from agent_terminal.__main__ import (
 )
 from agent_terminal.close_guard import DIALOG_TITLE
 from agent_terminal.desktop import Desktop, DesktopRequests, no_picker
+from agent_terminal.instance import acquire_instance_lock
 from agent_terminal.settings import Settings
 from agent_terminal.taskbar import brand_window
 
@@ -25,6 +26,53 @@ def make_requests(tmp_path, loop, desktop: Desktop) -> tuple[DesktopRequests, li
     sent: list[dict[str, Any]] = []
     settings = Settings(claude_config_file=tmp_path / "claude.json", codex_home=tmp_path)
     return DesktopRequests(settings, sent.append, loop, desktop), sent
+
+
+class FakeBackend:
+    url = "http://127.0.0.1:1/"
+    busy_tabs = None
+    last: "FakeBackend"
+
+    def __init__(self, *_args: Any, **_options: Any) -> None:
+        self.stopped = False
+
+    def start(self) -> None: ...
+
+    def stop(self) -> None:
+        FakeBackend.last = self
+        self.stopped = True
+
+
+@pytest.mark.parametrize("crash", [False, True])
+def test_main_keeps_the_lock_and_bounds_its_own_exit(tmp_path, monkeypatch, crash):
+    """The restart helper takes a free lock to mean the process has ended (QA of #167)."""
+    monkeypatch.setenv("AGENT_TERMINAL_DATA_DIR", str(tmp_path))
+    held: list[Any] = []
+    ends: list[tuple[float, int, bool]] = []
+    monkeypatch.setattr(main_module, "HELD_LOCKS", held)
+    monkeypatch.setattr(main_module, "Backend", FakeBackend)
+    monkeypatch.setattr(main_module, "claim_process_identity", lambda: None)
+    monkeypatch.setattr(
+        main_module,
+        "end_process_within",
+        lambda seconds, code: ends.append((seconds, code, FakeBackend.last.stopped)),
+    )
+
+    def window(*_args: Any) -> None:
+        if crash:
+            raise RuntimeError("no WebView2")
+
+    monkeypatch.setattr(main_module, "run_window", window)
+    if crash:
+        with pytest.raises(RuntimeError):
+            main_module.main()
+    else:
+        assert main_module.main() == 0
+    try:
+        assert ends == [(main_module.EXIT_GRACE_SECONDS, int(crash), True)]
+        assert acquire_instance_lock(tmp_path / "agent-terminal.lock") is None
+    finally:
+        held[0].close()
 
 
 def test_no_picker_chooses_nothing():

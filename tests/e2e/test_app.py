@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,6 +22,7 @@ from driver import GIT_IDENTITY, App, Window, claude_home, missing_shell
 from fake_agent import LINK_TEXT, LINK_URL, PROMPT
 
 from agent_terminal import clipboard
+from agent_terminal.instance import acquire_instance_lock
 
 pytestmark = pytest.mark.ci_e2e
 
@@ -1494,6 +1496,35 @@ def test_a_sleeping_tab_shows_a_moon_and_resumes_when_clicked(tmp_path):
             await window.click('[data-id="resting"]')
             await window.wait_class("resting", has("idle"), "resumed")
             assert launches(app)[-1]["argv"] == ["--resume", "s"]
+        finally:
+            await app.dispose()
+            app.kill()
+
+    asyncio.run(run())
+
+
+def test_a_closed_window_leaves_no_process_waiting_on_gh(tmp_path, monkeypatch):
+    """QA of #167: the closed app ran on until `gh` answered, holding `agent-terminal.exe`
+    open, and the update that had started could not replace it."""
+    monkeypatch.setenv("FAKE_GH_HANG_SECONDS", "25")
+
+    async def run() -> None:
+        make_projects(tmp_path)
+        app = App(tmp_path)
+        try:
+            await app.start()
+            for _ in range(100):
+                if app.gh_log.exists():
+                    break
+                await asyncio.sleep(0.1)
+            assert app.gh_log.exists(), "the app never asked gh for the user's PRs"
+
+            asked = time.monotonic()
+            await app.close_window()
+            assert time.monotonic() - asked < 15, "the process waited for gh"
+            held = acquire_instance_lock(tmp_path / "data" / "agent-terminal.lock")
+            assert held is not None, "the lock outlived the process"
+            held.close()
         finally:
             await app.dispose()
             app.kill()

@@ -1,0 +1,20 @@
+# An acceptance check (devkit's `scripts/acceptance.py`, `.claude/rules/local-e2e.md`).
+#
+# Dependabot runs weekly, so its next PRs for the pre-commit hooks are what this measures.
+
+request = "Dependabot: a `pre-commit` entry for `/`, weekly, with minor and patch updates grouped and majors on their own. (#167; since #172 grouped by name, so a major of a grouped hook arrives in the group)"
+symptom = "QA of #167 (2026-12-24): Dependabot's first run put ruff-pre-commit's minor, v0.16.0 to v0.17.8, in a PR of its own (#168) and logged `Nothing to update for Dependency Group: 'minor-and-patch'`."
+asked = "2026-12-24"
+on = "DESKTOP-900MT6F"
+# Nothing to judge until a grouped hook next has a release.
+case = "hook_bumps"
+
+run = [
+  '"{python}" "{checkout}\checks\hook_bumps.py" "{checkout}"',
+]
+
+[measure.hook_bumps]
+min = 1
+
+[measure.hook_bumps_left_out_of_the_group]
+max = 0

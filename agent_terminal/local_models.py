@@ -107,9 +107,7 @@ def is_placeholder(status: Any, endpoint: str, backend: str) -> bool:
     endpoints = status.get("endpoints")
     rows = endpoints.get(endpoint) if isinstance(endpoints, dict) else status.get("backends")
     return isinstance(rows, list) and any(
-        isinstance(row, dict)
-        and row.get("name") == backend
-        and row.get("provider") == PLACEHOLDER
+        isinstance(row, dict) and row.get("name") == backend and row.get("provider") == PLACEHOLDER
         for row in rows
     )
 

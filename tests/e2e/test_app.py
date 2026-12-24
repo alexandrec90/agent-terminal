@@ -1395,7 +1395,7 @@ def test_a_groups_plus_offers_its_unopened_sessions_with_their_state(tmp_path):
     scenario(tmp_path, body)
 
 
-LOCAL_INPUT = "document.querySelector('input[name=\"agent\"][value=\"local\"]')"
+LOCAL_INPUT = 'document.querySelector(\'input[name="agent"][value="local"]\')'
 
 
 @pytest.fixture

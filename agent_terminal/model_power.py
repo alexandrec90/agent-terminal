@@ -205,11 +205,11 @@ class ModelPower:
         self._busy, self._error = True, ""
         self._send()
         try:
-            code = await self._loop.run_in_executor(
-                None, self._elevated, switch_script(server, on)
-            )
+            code = await self._loop.run_in_executor(None, self._elevated, switch_script(server, on))
             if code != 0:
-                self._error = f"Windows could not {'start' if on else 'stop'} offline-ai-{server.role}."
+                self._error = (
+                    f"Windows could not {'start' if on else 'stop'} offline-ai-{server.role}."
+                )
         except DeclinedError:
             self._error = "Windows was not given permission, so nothing changed."
         except OSError as exc:

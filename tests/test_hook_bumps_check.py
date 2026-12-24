@@ -36,9 +36,14 @@ def test_prs_from_before_the_group_by_name_are_passed_over():
     assert values(pr(ALONE, "2026-12-24T06:49:32Z")) == [0, 0]
 
 
-def test_other_ecosystems_and_the_hook_kept_out_are_passed_over():
-    kept_out = "dependabot/pre_commit/https-/github.com/pre-commit/pre-commit-hooks-7.0.0"
-    assert values(pr("dependabot/uv/minor-and-patch-1"), pr(kept_out)) == [0, 0]
+def test_no_hook_is_excused_from_the_group():
+    # `pre-commit-hooks` once was, so a minor of it in a PR of its own went unseen.
+    minor = "dependabot/pre_commit/https-/github.com/pre-commit/pre-commit-hooks-6.1.0"
+    assert values(pr(minor)) == [1, 1]
+
+
+def test_other_ecosystems_are_passed_over():
+    assert values(pr("dependabot/uv/minor-and-patch-1"), pr("dependabot/uv/ruff-1.0.0")) == [0, 0]
 
 
 def test_main_asks_gh_in_the_checkout(tmp_path, monkeypatch, capsys):

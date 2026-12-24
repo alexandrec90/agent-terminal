@@ -44,9 +44,10 @@ updates:
       - dependency-name: "*devkit*"
     groups:
       minor-and-patch:
-        update-types:
-          - "minor"
-          - "patch"
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "*/pre-commit-hooks"
 
   # The actions the workflows pin.Majors land as individual PRs and the auto-merge
   # classifier holds them for review.

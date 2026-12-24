@@ -22,6 +22,7 @@ from agent_terminal.desktop import Desktop
 from agent_terminal.errors import ErrorLog
 from agent_terminal.host_client import HostSessions
 from agent_terminal.manager import TabManager
+from agent_terminal.model_power import ModelPower
 from agent_terminal.page_link import PageLink
 from agent_terminal.productivity import Productivity
 from agent_terminal.usage import Usage
@@ -61,6 +62,8 @@ SLOW_MESSAGES = frozenset(
         "pr_close",
         "land",
         "inspect_folder",
+        "local_models",
+        "model_switch",
         "past_sessions",
         "resume_session",
         "list_remote_repos",
@@ -125,10 +128,12 @@ class Backend:
             self._hosted.on_change = self._control.emit_status
         self._productivity = Productivity(settings, emit, self._loop)
         self._usage = Usage(settings, emit, self._loop)
+        self._model_power = ModelPower(settings, emit, self._loop)
         handlers = {
             **self._control.handlers(),
             **self._productivity.handlers(),
             **self._usage.handlers(),
+            **self._model_power.handlers(),
         }
         self._manager = TabManager(
             settings,
@@ -215,6 +220,7 @@ class Backend:
         self._control.stop()
         self._productivity.stop()
         self._usage.stop()
+        self._model_power.stop()
         await self._manager.shutdown(keep_processes=self._keep_sessions)
         if self._pump_task is not None:
             self._pump_task.cancel()

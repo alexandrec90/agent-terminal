@@ -6,6 +6,7 @@ import { AppBar } from "./appbar.js";
 import { confirmAction } from "./confirm.js";
 import { connect } from "./connection.js";
 import { NewTabDialog } from "./dialog.js";
+import { ModelSwitch } from "./model-switch.js";
 import { Productivity } from "./productivity.js";
 import { UsageMeters } from "./usage.js";
 import { ReviewPanel } from "./review.js";
@@ -82,6 +83,9 @@ const dialog = new NewTabDialog({
   start: (choice) => send({ type: "create", ...choice }),
   inspect: (path) => send({ type: "inspect_folder", path }),
   browse: () => send({ type: "pick_folder" }),
+  askLocalModels: () => send({ type: "local_models" }),
+  localOptionShown: (answeredBy, offered) =>
+    send({ type: "local_option_shown", answered_by: answeredBy, offered }),
   prepare: (path) => send({ type: "prepare_worktree", path }),
   listPast: (path) => send({ type: "past_sessions", path }),
   resume: (choice) => send({ type: "resume_session", ...choice }),
@@ -113,6 +117,9 @@ const appBar = new AppBar(document.getElementById("app-bar"), {
 
 const productivity = new Productivity();
 const usage = new UsageMeters(document.getElementById("usage"));
+const modelSwitch = new ModelSwitch(document.querySelectorAll(".model-switch"), (on) =>
+  send({ type: "model_switch", on }),
+);
 
 const send = connect(onMessage, () => {
   reportErrorsTo(send);
@@ -120,6 +127,7 @@ const send = connect(onMessage, () => {
   send({ type: "app_status" });
   send({ type: "productivity" });
   send({ type: "usage" });
+  send({ type: "model_power" });
 });
 const terminals = new Terminals(document.getElementById("terminals"), {
   send,
@@ -186,6 +194,7 @@ const dialogMessages = {
   folder: (message) => dialog.setFolder(message),
   past_sessions: (message) => dialog.setPastSessions(message),
   picked: (message) => dialog.setPicked(message.path),
+  local_models: (message) => dialog.localOption.set(message),
   remote_repos: (message) => dialog.remote.setRepos(message),
   cloned: (message) => dialog.remote.setCloned(message),
   deletion: (message) => dialog.deletion.setDeletion(message),
@@ -233,6 +242,9 @@ function onMessage(message) {
       break;
     case "usage":
       usage.set(message);
+      break;
+    case "model_power":
+      modelSwitch.set(message);
       break;
     default:
       console.warn("unknown message", message);

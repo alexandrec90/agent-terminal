@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 from driver import GIT_IDENTITY, App, Window, claude_home, missing_shell
 from fake_agent import LINK_TEXT, LINK_URL, PROMPT
+from fake_router import FakeRouter
 
 from agent_terminal import clipboard
 from agent_terminal.instance import acquire_instance_lock
@@ -135,10 +136,12 @@ def gh_calls(app: App) -> list[str]:
     return app.gh_log.read_text(encoding="utf-8").splitlines() if app.gh_log.exists() else []
 
 
-def scenario(tmp_path: Path, body: Scenario) -> None:
+def scenario(tmp_path: Path, body: Scenario, router: FakeRouter | None = None) -> None:
     async def run() -> None:
         make_projects(tmp_path)
         app = App(tmp_path)
+        if router is not None:
+            app.router_url = router.url
         try:
             await body(app, await app.start())
         finally:
@@ -1392,7 +1395,75 @@ def test_a_groups_plus_offers_its_unopened_sessions_with_their_state(tmp_path):
     scenario(tmp_path, body)
 
 
-def test_the_past_sessions_offered_are_the_chosen_providers(tmp_path):
+LOCAL_INPUT = "document.querySelector('input[name=\"agent\"][value=\"local\"]')"
+
+
+@pytest.fixture
+def router():
+    """The user's own model, running until a test turns it off."""
+    fake = FakeRouter(on=True)
+    yield fake
+    fake.close()
+
+
+def test_local_is_greyed_out_while_its_models_are_off(tmp_path, router):
+    async def body(app: App, window: Window) -> None:
+        router.on = False
+        await window.click("#new-group")
+        title = f"{LOCAL_INPUT}.closest('label').title"
+        await window.wait(f"{title}.includes('Local models are off')", "the models' state")
+        assert await window.js(f"{LOCAL_INPUT}.disabled") is True
+        shade = f"getComputedStyle({LOCAL_INPUT}.nextElementSibling).opacity"
+        assert float(await window.js(shade)) < 1
+
+        # Started with the dialog open, the model brings the choice back.
+        router.on = True
+        await window.wait(f"!{LOCAL_INPUT}.disabled", "Local to be offered")
+        # Logged when it was greyed, a few seconds ago now.
+        assert "answered by placeholder, Local offered: no" in app_log(app)
+        await window.js(f"{LOCAL_INPUT}.click()")
+        assert await window.js(f"{LOCAL_INPUT}.checked") is True
+
+        # Turned off while chosen, it hands the choice back to Claude.
+        router.on = False
+        await window.wait(f"{LOCAL_INPUT}.disabled", "Local to be greyed again")
+        chosen = "document.querySelector('input[name=\"agent\"]:checked').value"
+        assert await window.js(chosen) == "claude"
+
+    scenario(tmp_path, body, router)
+
+
+def test_the_model_on_this_pc_is_switched_from_the_sidebar_and_the_dialog(tmp_path, router):
+    async def body(_app: App, window: Window) -> None:
+        # Kept from the backend: the real switch puts up Windows' own prompt.
+        await window.js(
+            "(() => { window.__switched = []; const send = WebSocket.prototype.send;"
+            " WebSocket.prototype.send = function (data) { const sent = JSON.parse(data);"
+            " if (sent.type === 'model_switch') { window.__switched.push(sent.on); return; }"
+            " send.call(this, data); }; })()"
+        )
+        sidebar, dialog = "#sidebar .model-switch", "#new-tab .model-switch"
+        text = "document.querySelector('{}').textContent"
+        await window.wait(f"{text.format(sidebar)}.includes('model: off')", "the model, off")
+        await window.click(f"{sidebar} button")
+        assert await window.js("window.__switched") == [True]
+        await window.click("#new-group")
+        await window.click(f"{dialog} button")
+        assert await window.js("window.__switched") == [True, True]
+
+        router.on = True
+        await window.wait(f"{text.format(dialog)}.includes('model: on')", "the model, on")
+        await window.click(f"{dialog} button")
+        assert await window.js("window.__switched") == [True, True, False]
+
+    router.on = False
+    launcher = tmp_path / "offline-ai" / "run" / "main.ps1"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text("", encoding="utf-8")
+    scenario(tmp_path, body, router)
+
+
+def test_the_past_sessions_offered_are_the_chosen_providers(tmp_path, router):
     """A session resumes on what it began with, so choosing a provider narrows the list."""
 
     async def body(_app: App, window: Window) -> None:
@@ -1411,12 +1482,13 @@ def test_the_past_sessions_offered_are_the_chosen_providers(tmp_path):
         await window.js(choose.format("codex"))
         assert await window.js(row) is False
         assert await window.js(note) == "No other Codex sessions here."
+        await window.wait(f"!{LOCAL_INPUT}.disabled", "Local to be offered")
         await window.js(choose.format("local"))
         assert await window.js(note) == "No other Local sessions here."
         await window.js(choose.format("claude"))
         assert await window.js(row) is True
 
-    scenario(tmp_path, body)
+    scenario(tmp_path, body, router)
 
 
 def test_closing_the_window_brings_every_tab_back(tmp_path):

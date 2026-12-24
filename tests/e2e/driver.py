@@ -466,6 +466,8 @@ class App:
         self.usage_reply = base / "usage-reply.json"
         self.devkit = base / "devkit"
         self.port = free_port()
+        # Never this PC's own model router; a test wanting one gives a `FakeRouter`'s.
+        self.router_url = f"http://127.0.0.1:{free_port()}"
         self.real_agents = real_agents
         self.process: subprocess.Popen[bytes] | None = None
         # The app a restart started: no child of `process`, so tracked by its pid.
@@ -488,6 +490,8 @@ class App:
             env["AGENT_TERMINAL_CLAUDE_CONFIG_FILE"] = str(self.claude_config)
             env["AGENT_TERMINAL_GH_COMMAND"] = str(FAKE_GH)
             env["AGENT_TERMINAL_PR_POLL_SECONDS"] = "1"
+            env["AGENT_TERMINAL_LOCAL_ROUTER_URL"] = self.router_url
+            env["AGENT_TERMINAL_LOCAL_CLIENTS_DIR"] = str(self.base / "offline-ai" / "clients")
             # Never Anthropic's: a file a test writes, read as the endpoint's reply.
             env["AGENT_TERMINAL_USAGE_URL"] = self.usage_reply.as_uri()
             env["AGENT_TERMINAL_USAGE_POLL_SECONDS"] = "1"

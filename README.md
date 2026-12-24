@@ -67,6 +67,18 @@ color, with `via <backend>` once the router has said which backend answered. Whi
 PC or cloud provider that is stays offline-ai's business: this app names none, and sends
 only the endpoint's name.
 
+**Local is greyed out while no model is running**, and its tooltip says why. The dialog
+asks the router as it opens and every 5 seconds while it stays open, so a model started
+meanwhile brings the choice back. A model on another PC counts: Local stays on offer while
+the router can reach any in its chain.
+
+**Turning this PC's model on and off.** On a PC where offline-ai runs a model of the chain,
+a line in the sidebar and in the dialog says whether it is off, loading or on, with a
+**Turn on** or **Turn off** button. The model's server is offline-ai's SYSTEM task
+`offline-ai-<role>`, which only an administrator may start, so Windows asks each time.
+Loading takes a few minutes, and Local comes back once the router reaches the model. A PC
+that runs none, or whose router is not running, shows no line.
+
 | `AGENT_TERMINAL_LOCAL_CLIENT` | Runs | Worktree | Resumes | Sleeps | Status |
 | --- | --- | --- | --- | --- | --- |
 | `claude` (the default) | `claude --settings <clients>\claude-code\settings.json` | Claude Code cuts it (`-w`) | yes, by session id | yes | OSC 7501, as any Claude Code |
@@ -107,7 +119,9 @@ through the `chat` endpoint, which the router tries on every backend in turn). I
 router is not running, or no backend answers, the tab says which and what the router
 tried, then asks again every 15 seconds and starts the tool once one answers; its status
 reads `models down, retrying`. The router's own `up` flags are not trusted on their own:
-it reports a backend `up` once its 15-second hold-off has passed, server off or not.
+it reports a backend `up` once its 15-second hold-off has passed, server off or not. Nor
+is an answer from its `placeholder` backend, a canned reply for when no model runs: that
+counts as down.
 
 **Status without OSC 7501** (`agent_terminal/quiet.py`): output after you press Enter is
 `working`, and output quiet for 5 seconds after that (`AGENT_TERMINAL_LOCAL_QUIET_SECONDS`)
@@ -237,6 +251,7 @@ agent_terminal/              the app
   agents.py                  how each agent is launched and resumed
   codex_sessions.py          finding a Codex tab's session on disk
   local_models.py            whether offline-ai's router can answer a local tab
+  model_power.py             turning this PC's model on and off; elevate.py asks Windows
   quiet.py                   a local tool's state, from its output, when it reports none
   local_sessions.py          which Claude Code sessions began local, so they reopen local
   runner.py                  a tab's process; pty_session.py is the pseudo-console

@@ -138,6 +138,23 @@ button {
   color: var(--bg);
 }
 
+.model-switch {
+  flex: none;
+}
+
+.model-switch[hidden] {
+  display: none;
+}
+
+/* On, it holds memory: the line stands out as the off one does not. */
+.model-switch[data-state="on"] .app-text {
+  color: inherit;
+}
+
+#new-tab .model-switch {
+  margin-top: 8px;
+}
+
 /* ---- Prompts and PRs: the tally, and its graph ---- */
 
 /* Blue and orange: told apart under any color blindness, and neither is a status here. */
@@ -1443,6 +1460,11 @@ legend {
 
 .choice input:checked + span {
   outline: 2px solid var(--accent);
+}
+
+.choice input:disabled + span {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .toggle {

@@ -17,6 +17,9 @@ Two questions, as the router answers them (offline-ai's `router.py`):
 A backend's `up` is not taken as an answer: one never tried, or last tried more than the
 router's hold-off ago, reads `up` while its server is off. So the models are judged by a
 request through the endpoint, which the router sends to each backend in turn.
+
+A chain may end in a backend whose `provider` is `placeholder`: the router itself, giving
+every request a canned reply when no model does. Its answer means the models are down.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ from agent_terminal.settings import Settings
 
 BACKEND_HEADER = "X-Offline-AI-Backend"
 STATUS_PATH = "/router/status"
+PLACEHOLDER = "placeholder"
 # How long the router may take to say it is there at all, before the slower probe.
 STATUS_TIMEOUT_SECONDS = 3.0
 
@@ -95,6 +99,21 @@ def endpoint_backends(status: Any, endpoint: str) -> list[str] | None:
     return [str(b.get("name", "?")) for b in backends if isinstance(b, dict)]
 
 
+def is_placeholder(status: Any, endpoint: str, backend: str) -> bool:
+    """Whether the `backend` that answered `endpoint` is the router's own stand-in, by the
+    provider its status gives it. An older router's flat list is read the same way."""
+    if not isinstance(status, dict):
+        return False
+    endpoints = status.get("endpoints")
+    rows = endpoints.get(endpoint) if isinstance(endpoints, dict) else status.get("backends")
+    return isinstance(rows, list) and any(
+        isinstance(row, dict)
+        and row.get("name") == backend
+        and row.get("provider") == PLACEHOLDER
+        for row in rows
+    )
+
+
 def tried_of(body: bytes) -> tuple[str, ...]:
     """Each backend's failure, from the router's 502."""
     payload = _json(body)
@@ -111,13 +130,17 @@ def check(router_url: str, endpoint: str, timeout: float, get: Fetch = fetch) ->
         return ModelsHealth(False, problem=f"The model router is not answering at {base} ({exc}).")
     if status.status != 200:
         return ModelsHealth(False, problem=f"The model router at {base} said HTTP {status.status}.")
-    if endpoint_backends(_json(status.body), endpoint) == []:
+    known = _json(status.body)
+    if endpoint_backends(known, endpoint) == []:
         return ModelsHealth(False, problem=f"The model router has no '{endpoint}' endpoint.")
     try:
         probe = get(f"{base}/{endpoint}/v1/models", timeout)
     except (OSError, ValueError) as exc:
         return ModelsHealth(False, problem=f"The model router did not answer in time ({exc}).")
     backend = probe.headers.get(BACKEND_HEADER.lower(), "")
+    if backend and is_placeholder(known, endpoint, backend):
+        problem = f"No model behind '{endpoint}' is running."
+        return ModelsHealth(False, backend=backend, problem=problem)
     if backend:
         # A backend answered, whatever it made of the question.
         return ModelsHealth(True, backend=backend)

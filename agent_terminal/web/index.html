@@ -13,6 +13,7 @@
       <div id="app-bar" hidden></div>
       <button id="tally" type="button" title="Show prompts and PRs by day" hidden></button>
       <div id="usage" aria-label="Claude plan limits" hidden></div>
+      <div class="app-row model-switch" role="status" hidden></div>
       <input
         id="sidebar-filter"
         type="search"
@@ -125,11 +126,12 @@
               <input type="radio" name="agent" value="codex" />
               <span>Codex</span>
             </label>
-            <label class="choice" title="Your own models, through offline-ai's router">
-              <input type="radio" name="agent" value="local" />
+            <label class="choice" title="Checking whether your own models are running…">
+              <input type="radio" name="agent" value="local" disabled />
               <span>Local</span>
             </label>
           </div>
+          <div class="app-row model-switch" hidden></div>
         </fieldset>
 
         <label class="toggle" id="worktree-label">

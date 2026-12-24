@@ -11,6 +11,7 @@
 
 import { ProjectDeletion } from "./deletion.js";
 import { icon } from "./icons.js";
+import { LocalOption } from "./local-option.js";
 import { PastSessions } from "./past.js";
 import { RemoteRepos } from "./remote.js";
 import { RetiredProjects } from "./retired.js";
@@ -108,7 +109,17 @@ export class NewTabDialog {
         if (this.requested === path) this.choose("");
       },
     });
+    this.localOption = new LocalOption(
+      requests,
+      () => this.dialog.open,
+      () => this.onAgentChanged(),
+    );
     this.wire();
+  }
+
+  onAgentChanged() {
+    this.past.refilter();
+    this.render();
   }
 
   wire() {
@@ -119,8 +130,8 @@ export class NewTabDialog {
     });
     this.form.addEventListener("submit", () => this.submit());
     this.form.addEventListener("change", (event) => {
-      if (event.target.name === "agent") this.past.refilter();
-      this.render();
+      if (event.target.name === "agent") this.onAgentChanged();
+      else this.render();
     });
     document.getElementById("new-tab-cancel").addEventListener("click", () => this.dialog.close());
     document.getElementById("folder-browse").addEventListener("click", () => this.requests.browse());
@@ -169,6 +180,7 @@ export class NewTabDialog {
     this.renderProjects();
     this.choose(fixed?.path ?? "");
     this.dialog.showModal();
+    this.localOption.open();
   }
 
   // A line under the project list: what a clone or delete came to, or, as `progress`,

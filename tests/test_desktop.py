@@ -18,6 +18,7 @@ from agent_terminal.__main__ import (
 from agent_terminal.close_guard import DIALOG_TITLE
 from agent_terminal.desktop import Desktop, DesktopRequests, no_picker
 from agent_terminal.instance import acquire_instance_lock
+from agent_terminal.local_models import ModelsHealth
 from agent_terminal.settings import Settings
 from agent_terminal.taskbar import brand_window
 
@@ -88,9 +89,51 @@ def test_handlers_cover_what_the_page_sends(tmp_path):
             "inspect_folder",
             "pick_folder",
             "prepare_worktree",
+            "local_models",
+            "local_option_shown",
         }
 
     asyncio.run(body())
+
+
+@pytest.mark.parametrize(
+    ("health", "ok", "answered_by", "problem"),
+    [
+        (ModelsHealth(True, backend="main"), True, "main", ""),
+        (ModelsHealth(True), True, "unnamed", ""),
+        (ModelsHealth(False, problem="Off."), False, "nobody", "Off."),
+        (ModelsHealth(False, "placeholder", "Off."), False, "placeholder", "Off."),
+    ],
+)
+def test_the_dialog_is_told_whether_the_models_are_running(
+    tmp_path, health, ok, answered_by, problem
+):
+    async def body():
+        requests, sent = make_requests(
+            tmp_path, asyncio.get_running_loop(), Desktop(models=lambda _settings: health)
+        )
+        await requests.handlers()["local_models"]({})
+        assert sent == [
+            {"type": "local_models", "ok": ok, "answered_by": answered_by, "problem": problem}
+        ]
+
+    asyncio.run(body())
+
+
+def test_what_the_dialog_showed_of_local_is_logged(tmp_path, caplog):
+    caplog.set_level("INFO")
+
+    async def body():
+        requests, _ = make_requests(tmp_path, asyncio.get_running_loop(), Desktop())
+        shown = requests.handlers()["local_option_shown"]
+        await shown({"answered_by": "main", "offered": True})
+        await shown({"answered_by": "nobody", "offered": False})
+
+    asyncio.run(body())
+    assert caplog.messages == [
+        "new-session dialog: local models answered by main, Local offered: yes",
+        "new-session dialog: local models answered by nobody, Local offered: no",
+    ]
 
 
 def test_the_folder_dialog_is_on_a_thread_that_cannot_hold_up_exit(tmp_path):

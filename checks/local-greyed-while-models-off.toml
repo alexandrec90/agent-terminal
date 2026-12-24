@@ -1,0 +1,25 @@
+# An acceptance check (devkit's `scripts/acceptance.py`, `.claude/rules/local-e2e.md`).
+#
+# Each time the owner opens the new-session dialog, the page reports whether Local can be
+# chosen, and the app logs it beside the name of whatever answered for the models.
+
+request = "If the model is turned off, can you please have the local option grayed out?"
+symptom = "The new-session dialog offered Local whether or not a model was running (2026-12-24). With every model off, offline-ai's router still answered, from its placeholder."
+asked = "2026-12-24"
+on = "DESKTOP-ML5F3PJ"
+# Nothing to judge until the owner opens the dialog with the models off.
+case = "dialogs_with_models_off"
+
+run = [
+  '"{python}" "{checkout}\checks\local_option.py" "{home}\AppData\Local\AgentTerminal\agent-terminal.log"',
+]
+
+[measure.dialogs_with_models_off]
+min = 1
+
+[measure.local_offered_while_off]
+max = 0
+
+# Greyed out for good would pass the line above.
+[measure.local_greyed_while_on]
+max = 0

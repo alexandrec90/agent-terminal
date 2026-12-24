@@ -12,12 +12,16 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from agent_terminal import clipboard, folders, gitinfo
+from agent_terminal import clipboard, folders, gitinfo, local_models
 from agent_terminal.gitinfo import GitError
+from agent_terminal.local_models import ModelsHealth
 from agent_terminal.recycle import send_to_recycle_bin
 from agent_terminal.settings import Settings
 
 log = logging.getLogger(__name__)
+
+# Read by `checks/local_option.py`.
+LOCAL_OPTION_LINE = "new-session dialog: local models answered by %s, Local offered: %s"
 
 Emit = Callable[[dict[str, Any]], None]
 Handler = Callable[[dict[str, Any]], Awaitable[None]]
@@ -42,6 +46,7 @@ class Desktop:
     write_clipboard: Callable[[str], None] = clipboard.write_text
     pick_folder: Callable[[], str | None] = no_picker
     recycle: Callable[[Path], None] = send_to_recycle_bin
+    models: Callable[[Settings], ModelsHealth] = local_models.check_settings
 
 
 class DesktopRequests:
@@ -67,7 +72,25 @@ class DesktopRequests:
             "inspect_folder": self._on_inspect_folder,
             "pick_folder": self._on_pick_folder,
             "prepare_worktree": self._on_prepare_worktree,
+            "local_models": self._on_local_models,
+            "local_option_shown": self._on_local_option_shown,
         }
+
+    async def _on_local_models(self, _message: dict[str, Any]) -> None:
+        """Whether a local tab could start now, for the dialog to offer Local or not."""
+        health = await self._loop.run_in_executor(None, self._desktop.models, self._settings)
+        self._emit(
+            {
+                "type": "local_models",
+                "ok": health.ok,
+                "answered_by": health.backend or ("unnamed" if health.ok else "nobody"),
+                "problem": health.problem,
+            }
+        )
+
+    async def _on_local_option_shown(self, message: dict[str, Any]) -> None:
+        offered = "yes" if message["offered"] else "no"
+        log.info(LOCAL_OPTION_LINE, message["answered_by"], offered)
 
     async def _on_open_url(self, message: dict[str, Any]) -> None:
         url = message["url"]

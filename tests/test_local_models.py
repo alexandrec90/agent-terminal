@@ -23,6 +23,7 @@ from agent_terminal.local_models import (
     down_text,
     endpoint_backends,
     fetch,
+    is_placeholder,
     serving_text,
     tried_of,
 )
@@ -127,6 +128,20 @@ class TestCheck:
         router.routes = {"/router/status": FLAT_STATUS, "/chat/v1/models": NONE_ANSWERED}
         assert not check(router.url, "chat", 5).ok
 
+    @pytest.mark.parametrize("flat", [False, True])
+    def test_the_routers_own_placeholder_answering_means_no_model_is_running(self, router, flat):
+        # As the real router did on 2026-12-24, with every model off.
+        chain = [
+            {"name": "main", "provider": "local", "up": True},
+            {"name": "stand-in", "provider": "placeholder", "up": True},
+        ]
+        status = {"backends": chain} if flat else {"endpoints": {"chat": chain}}
+        answered = as_json(200, {"data": []}, **{"X-Offline-AI-Backend": "stand-in"})
+        router.routes = {"/router/status": as_json(200, status), "/chat/v1/models": answered}
+        assert check(router.url, "chat", 5) == ModelsHealth(
+            False, backend="stand-in", problem="No model behind 'chat' is running."
+        )
+
     def test_no_router_is_said_and_names_where_it_was_looked_for(self, closed_url):
         health = check(closed_url, "chat", 5)
         assert not health.ok
@@ -193,6 +208,19 @@ class TestEndpointBackends:
     @pytest.mark.parametrize("status", [None, [], {"backends": []}, {"endpoints": []}])
     def test_a_status_without_endpoints_does_not_say(self, status):
         assert endpoint_backends(status, "chat") is None
+
+
+class TestIsPlaceholder:
+    def test_by_provider_and_only_the_one_that_answered(self):
+        chain = [{"name": "main", "provider": "local"}, {"name": "p", "provider": "placeholder"}]
+        status = {"endpoints": {"chat": chain}}
+        assert is_placeholder(status, "chat", "p")
+        assert not is_placeholder(status, "chat", "main")
+        assert not is_placeholder(status, "embed", "p")
+
+    @pytest.mark.parametrize("status", [None, [], {}, {"backends": "x"}, {"backends": ["junk"]}])
+    def test_a_status_that_does_not_say_names_none(self, status):
+        assert not is_placeholder(status, "chat", "p")
 
 
 def test_tried_of_reads_the_routers_502_and_nothing_else():

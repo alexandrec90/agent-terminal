@@ -32,7 +32,23 @@ updates:
           - "minor"
           - "patch"
 
-  # The actions the workflows pin. Majors land as individual PRs and the auto-merge
+  # The hooks `.pre-commit-config.yaml` pins. devkit's own rev is not Dependabot's: the
+  # adoption moves it together with the vendored files and the gate's `ref`.
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+    assignees:
+      - alexandrec90
+    ignore:
+      - dependency-name: "*devkit*"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # The actions the workflows pin.Majors land as individual PRs and the auto-merge
   # classifier holds them for review.
   - package-ecosystem: github-actions
     directory: /

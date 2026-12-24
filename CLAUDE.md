@@ -6,7 +6,7 @@ Windows terminal for Claude Code and Codex sessions, with tabs grouped by projec
 
 | Layer | Choice |
 | --- | --- |
-| Language | Python 3.12 |
+| Language | Python 3.14 |
 | Terminals | pywinpty (ConPTY), PowerShell 7 |
 | Window | pywebview (WebView2), a plain-JS page with no build step |
 | Terminal rendering | xterm.js, vendored in `agent_terminal/web/vendor/` |

@@ -1,0 +1,22 @@
+# The project's pin moved to Python 3.14, but the app's own update keeps the .venv it runs
+# from on the interpreter it was built with (see `[python]` in .devkit.toml). So each PC's
+# checkout is rebuilt once, overnight, and only while nothing runs from it.
+when = "inside:03:00-05:00 UTC-05:00"
+on = "every-machine"
+agent = """
+Move this PC's static agent-terminal checkout (not a worktree) to a Python 3.14 .venv, if
+nothing is using the one it has.
+
+1. In the checkout, run `.venv\\Scripts\\python.exe --version`. If it says 3.14, or there is
+   no .venv, there is nothing to do: say so in the intent.
+2. List every process whose executable or command line is under that checkout's .venv: the
+   window (`agent-terminal.exe`), the session host (`python -m agent_terminal.host`) and any
+   other python. If there is one, change nothing. The app runs on 3.12 as well
+   (`requires-python`), and `uv sync` over a .venv in use deletes its packages and then
+   fails on the locked python.exe. Never end the window, the host or an agent for this.
+   Say in the intent that the .venv was in use and stays on its version.
+3. Otherwise run `uv sync --all-extras --all-groups --python 3.14` in the checkout, and check
+   that `.venv\\Scripts\\python.exe -c "import agent_terminal.desktop, webview, winpty"`
+   succeeds. If the sync failed part way, run it again with `--python 3.12`, which restores
+   the .venv, and report uv's words.
+"""

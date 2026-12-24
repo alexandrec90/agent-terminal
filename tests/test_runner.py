@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import logging
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -634,14 +635,28 @@ def test_output_from_a_process_since_replaced_is_dropped(tmp_path):
     run(tmp_path, body)
 
 
+class SlowToClose(Remembering):
+    """A session whose close waits to be let go, which holds a swap open: Python 3.14
+    does not yield for an executor call that is already done."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.let_go = threading.Event()
+
+    def close(self) -> None:
+        assert self.let_go.wait(10)
+
+
 def test_closing_during_the_swap_starts_nothing(tmp_path):
     async def body(rig: Rig) -> None:
         tab = make_tab(tmp_path)
         tab.worktree = True
         live = rig.runner.add(tab)
+        live.session = old = SlowToClose()
         reopening = asyncio.create_task(rig.runner._reopen(live))
         await asyncio.sleep(0)
         await rig.runner.close("t")
+        old.let_go.set()
         await reopening
         assert rig.resets == []
 

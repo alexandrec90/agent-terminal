@@ -10,7 +10,7 @@ the agent leaves you at a shell in the same place.
 ## Run it
 
 ```bash
-uv sync --all-extras
+uv sync --all-extras --python 3.14      # with the app closed: it runs from this .venv
 .venv\Scripts\agent-terminal.exe        # no console window
 ```
 

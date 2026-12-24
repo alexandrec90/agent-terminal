@@ -23,7 +23,9 @@ from fake_agent import LINK_TEXT, LINK_URL, PROMPT
 from fake_router import FakeRouter
 
 from agent_terminal import clipboard
+from agent_terminal.attention import NEEDS_INPUT
 from agent_terminal.instance import acquire_instance_lock
+from agent_terminal.store import Snapshot, Tab, save_snapshot
 
 pytestmark = pytest.mark.ci_e2e
 
@@ -1460,6 +1462,41 @@ def test_the_model_on_this_pc_is_switched_from_the_sidebar_and_the_dialog(tmp_pa
     launcher = tmp_path / "offline-ai" / "run" / "main.ps1"
     launcher.parent.mkdir(parents=True)
     launcher.write_text("", encoding="utf-8")
+    scenario(tmp_path, body, router)
+
+
+def test_a_saved_local_tab_waiting_for_its_models_leaves_the_window_usable(tmp_path, router):
+    async def body(app: App, window: Window) -> None:
+        # Its last window left it asking something; what it waits on now is the models.
+        meta = "document.querySelector('[data-id=\"saved\"] .tab-meta')?.textContent"
+        await window.wait(f"{meta}?.includes('models down, retrying')", "what the tab waits on")
+        assert "attention" not in (await window.tab_class("saved")).split()
+        await window.wait(
+            "document.querySelector('#sidebar .model-switch').textContent.includes('model: off')",
+            "the model's line",
+        )
+        assert "this PC's model: off" in app_log(app)
+        claude = await open_tab(window, "beta")
+
+        router.on = True
+        await window.wait_class("saved", lacks("no-models"), "started")
+        assert {tab["id"] for tab in await window.tabs()} == {"saved", claude}
+
+    router.on = False
+    launcher = tmp_path / "offline-ai" / "run" / "main.ps1"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text("", encoding="utf-8")
+    saved = Tab(
+        id="saved",
+        project="alpha",
+        project_path=str(tmp_path / "projects" / "alpha"),
+        agent="local",
+        created_at=1.0,
+        session_id="s-saved",
+        local_client="claude",
+        attention=NEEDS_INPUT,
+    )
+    save_snapshot(tmp_path / "data" / "state.json", Snapshot(tabs=[saved], active_id="saved"))
     scenario(tmp_path, body, router)
 
 

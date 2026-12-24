@@ -27,6 +27,7 @@ from agent_terminal.runner_local import release_worktrees
 from agent_terminal.sessions import LocalSessions, SessionSource
 from agent_terminal.settings import Settings
 from agent_terminal.sleeper import Sleeper, SleeperLinks
+from agent_terminal.starts import TabStarts
 from agent_terminal.store import DebouncedSaver, SidebarWidth, Snapshot, Tab, load_snapshot
 from agent_terminal.terminal_requests import TerminalRequests
 
@@ -115,6 +116,7 @@ class TabManager:
         gh = Gh(settings)
         links = BoardLinks(lambda: list(self._tabs), self._emit_state)
         self.board = PrBoard(settings, loop, links, gh)
+        self._starts = TabStarts(loop, self.runner, self._terminal, self.board)
         self._pr_requests = PrRequests(self.board, gh, loop, emit, self._open_or_show)
         self._projects = ProjectRequests(
             settings, emit, loop, self._desktop, gh, lambda: open_folders(self._tabs)
@@ -222,7 +224,7 @@ class TabManager:
         self._groups.opened(tab.project_path)
         self.runner.add(tab)
         self._on_changed()
-        await self.runner.start(tab, self._terminal.size)
+        await self._starts.start(tab)
         await self.board.scan()
 
     async def _open_or_show(self, tab: Tab) -> None:
@@ -347,9 +349,8 @@ class TabManager:
             log.info("ending process %s: its tab was closed", leftover.key)
             await self.sessions.discard(leftover)
         kept = {tab_id for tab_id, _ in adopted}
-        for tab in [tab for tab in self._tabs if tab.id not in kept and not tab.asleep]:
-            await self.runner.start(tab, self._terminal.size)
-            await asyncio.sleep(RESTORE_GAP_SECONDS)
+        ended = [tab for tab in self._tabs if tab.id not in kept and not tab.asleep]
+        await self._starts.start_each(ended, RESTORE_GAP_SECONDS)
 
     async def shutdown(self, keep_processes: bool = False) -> None:
         """Save, then end every process. The records stay, which is what brings the tabs
@@ -360,6 +361,7 @@ class TabManager:
         self.board.stop()
         self.sleeper.stop()
         self.limits.stop()
+        self._starts.stop()
         await self.runner.find_unfound_sessions()
         self._saver.save_now()
         saved = ", ".join(tab.id for tab in self._tabs) or "none"

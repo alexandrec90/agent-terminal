@@ -1020,6 +1020,44 @@ def test_a_local_tab_closed_while_waiting_never_starts(tmp_path):
     run(tmp_path, body)
 
 
+def test_a_tab_closed_as_its_worktree_is_cut_lets_go_of_it(tmp_path, monkeypatch):
+    released: list[Tab] = []
+
+    async def body(rig: Rig) -> None:
+        def cut(live: LiveTab) -> str:
+            rig.runner.live.pop("t")
+            live.tab.cwd = str(tmp_path / "tree")
+            return ""
+
+        monkeypatch.setattr("agent_terminal.runner.cut_worktree", cut)
+        monkeypatch.setattr("agent_terminal.runner.release_worktrees", released.extend)
+        spawned = local_rig(rig, Models(UP))
+        tab = local_tab(tmp_path, "opencode")
+        tab.worktree = True
+        rig.runner.add(tab)
+        await rig.runner.start(tab, (24, 80))
+        assert spawned == []
+        assert released == [tab]
+
+    run(tmp_path, body)
+
+
+def test_a_tab_closed_as_its_start_is_worked_out_never_starts(tmp_path, monkeypatch):
+    async def body(rig: Rig) -> None:
+        def closing(*args: Any) -> agents.Launch:
+            rig.runner.live.pop("t")
+            return first_launch(*args)
+
+        monkeypatch.setattr("agent_terminal.runner.first_launch", closing)
+        spawned = local_rig(rig, Models(UP))
+        tab = local_tab(tmp_path)
+        rig.runner.add(tab)
+        await rig.runner.start(tab, (24, 80))
+        assert spawned == []
+
+    run(tmp_path, body)
+
+
 def test_other_tabs_never_ask_the_router(tmp_path):
     async def body(rig: Rig) -> None:
         models = Models(DOWN)

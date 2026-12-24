@@ -118,7 +118,8 @@ Claude, on Anthropic's. Only sessions this app started are known: `claude --sett
 through the `chat` endpoint, which the router tries on every backend in turn). If the
 router is not running, or no backend answers, the tab says which and what the router
 tried, then asks again every 15 seconds and starts the tool once one answers; its status
-reads `models down, retrying`. The router's own `up` flags are not trusted on their own:
+reads `models down, retrying`. Only that tab waits: the rest of the window works meanwhile,
+the model's **Turn on** included. The router's own `up` flags are not trusted on their own:
 it reports a backend `up` once its 15-second hold-off has passed, server off or not. Nor
 is an answer from its `placeholder` backend, a canned reply for when no model runs: that
 counts as down.

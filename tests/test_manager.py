@@ -12,7 +12,7 @@ import pytest
 
 from agent_terminal import close_guard, gitinfo, local_sessions
 from agent_terminal import manager as module
-from agent_terminal.attention import FINISHED, NEEDS_INPUT, NO_ATTENTION
+from agent_terminal.attention import FINISHED, NEEDS_INPUT, NO_ATTENTION, NO_MODELS
 from agent_terminal.desktop import Desktop, is_web_url
 from agent_terminal.local_models import ModelsHealth
 from agent_terminal.manager import TabManager, switch_view
@@ -146,7 +146,11 @@ class Rig:
 
     async def create(self, path: Path | None = None, agent: str = "claude", **extra) -> dict:
         folder = str(path or self.repo)
-        await self.manager.handle({"type": "create", "path": folder, "agent": agent, **extra})
+        message = {"type": "create", "path": folder, "agent": agent, **extra}
+        await asyncio.wait_for(self.manager.handle(message), 30)
+        # A local tab starts on its own time, as its models may be down for hours.
+        pending = self.manager._starts.pending
+        await settle(lambda: not pending or self.tabs()[-1]["status"] == NO_MODELS)
         return self.tabs()[-1]
 
     def make_repository(self) -> None:
@@ -298,6 +302,78 @@ async def test_a_local_tabs_session_is_written_down_and_a_plain_ones_is_not(rig)
     known = local_sessions.load(rig.settings.local_sessions_file)
     assert known == {local["session_id"]: "claude"}
     assert plain["session_id"] not in known
+
+
+class SwitchedModels:
+    """Models that are down until a test sets `up`."""
+
+    def __init__(self, rig: Rig) -> None:
+        self.up = False
+        rig.settings.local_retry_seconds = 0.01
+        rig.manager.runner._models = self
+
+    def __call__(self, _settings: Settings) -> ModelsHealth:
+        return ModelsHealth(self.up, backend="main" if self.up else "")
+
+
+@run
+async def test_a_saved_local_tab_waiting_for_its_models_holds_nothing_else_up(rig):
+    models = SwitchedModels(rig)
+    path = str(rig.repo)
+    tabs = [
+        make_saved_tab(path, id="a", agent="local", local_client="claude", session_id="s1"),
+        make_saved_tab(path, id="b", session_id="s2"),
+    ]
+    save_snapshot(rig.settings.state_file, Snapshot(tabs=tabs, active_id="a"))
+    await asyncio.wait_for(rig.hello(), 5)
+    # The tab behind it started, and the page's next message is answered.
+    assert len(rig.processes) == 1
+    await settle(lambda: rig.tabs()[0]["status"] == NO_MODELS)
+    assert rig.tabs()[0]["status"] == NO_MODELS
+    await rig.manager.handle({"type": "toggle_park", "id": "b"})
+    assert rig.tabs()[1]["parked"] is True
+
+    models.up = True
+    await settle(lambda: len(rig.processes) == 2)
+    assert "'--settings'" in rig.processes[1].command()
+    assert rig.tabs()[0]["backend"] == "main"
+
+
+@run
+async def test_a_new_local_tab_waiting_for_its_models_can_be_closed(rig):
+    models = SwitchedModels(rig)
+    await rig.hello()
+    tab = await asyncio.wait_for(rig.create(agent="local"), 5)
+    assert tab["status"] == NO_MODELS
+    await asyncio.wait_for(rig.manager.handle({"type": "close", "id": tab["id"]}), 5)
+    assert rig.tabs() == []
+    models.up = True
+    await settle(lambda: not rig.manager._starts.pending)
+    assert rig.processes == []
+
+
+@run
+async def test_a_local_tab_still_waiting_starts_nothing_after_shutdown(rig):
+    models = SwitchedModels(rig)
+    await rig.hello()
+    await rig.create(agent="local")
+    await rig.manager.shutdown(keep_processes=True)
+    models.up = True
+    await settle(lambda: not rig.manager._starts.pending)
+    assert not rig.manager._starts.pending
+    assert rig.processes == []
+
+
+@run
+async def test_a_local_start_the_machine_refuses_is_logged(rig, monkeypatch, caplog):
+    async def refuse(*_args):
+        raise OSError("no such folder")
+
+    await rig.hello()
+    monkeypatch.setattr(rig.manager.runner, "start", refuse)
+    await rig.create(agent="local")
+    assert "did not start" in caplog.text
+    assert "no such folder" in caplog.text
 
 
 @run

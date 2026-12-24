@@ -165,6 +165,15 @@ def test_the_steps_fast_forward_then_sync():
     ]
 
 
+def test_nothing_makes_an_update_rebuild_the_venv_it_runs_from():
+    """The helper and the session host run from the checkout's .venv. With a pin file that
+    names another Python, `uv sync` empties that .venv, fails on the running python.exe,
+    and the app has no packages left to start with. `.devkit.toml` holds the pin."""
+    root = Path(module.__file__).resolve().parents[1]
+    assert not [name for name in (".python-version", ".python-versions") if (root / name).exists()]
+    assert "--python" not in update_steps("main", "uv")[1]
+
+
 def test_an_update_runs_every_step_and_logs_them(tmp_path):
     run = Steps()
     log_file = tmp_path / "update.log"

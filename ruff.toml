@@ -1,3 +1,6 @@
+# The floor (`requires-python`), not the pinned interpreter: at py314 the formatter drops
+# the parentheses of `except (A, B):`, which 3.12 cannot parse, and rewrites the vendored
+# scripts the drift gate compares byte for byte.
 target-version = "py312"
 line-length = 100
 # `.agents/skills/` is generated from `.claude/skills/`; lint the source once.

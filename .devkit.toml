@@ -17,14 +17,16 @@ app = "agent_terminal/"
 tests = "tests/"
 unit_tests = "tests"
 
-# The interpreter this project is pinned to — the same version `pyproject.toml`'s
-# `requires-python`, mypy and ruff's `target-version` carry. A lockfile pins the
-# packages but never the interpreter, so `worktree.py provision` built an ephemeral
-# box's .venv from whatever Python happened to run it — the workstation default,
-# which is a newer release than this on most machines. Keep this in step when you
-# move the version elsewhere.
+# The interpreter this project is pinned to: the same version mypy and the workflows
+# carry. Never a `.python-version`: the app's Update runs `uv sync` from inside its own
+# .venv, and a pin file that moved makes uv empty that .venv and then fail on the
+# running python.exe (tests/test_relaunch.py). `requires-python` and ruff's
+# `target-version` are the floor the code still runs on, and stay behind it.
+# A lockfile pins the packages but never the interpreter, so `worktree.py provision`
+# built an ephemeral box's .venv from whatever Python happened to run it. Keep this in
+# step when you move the version elsewhere.
 [python]
-version = "3.12"
+version = "3.14"
 
 # The Bash output cap `invoke-capped.py` applies. `enforce-capped-bash.py` (vendored,
 # not wired as a hook) quotes the same `max_bytes`, so one field feeds both.

@@ -17,26 +17,29 @@ WINDOW = dt.timedelta(days=14)
 NOTHING = "nothing"
 LINE = re.compile(
     r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ \w+ [\w.]+: "
-    r"tab (\w+) lost its worktree .+, went on in .+ with (\w+) to ship, and offers (\w+)$"
+    r"tab (\w+) lost its worktree .+, its folder (kept|gone), went on in .+ with (\w+) to ship,"
+    r" and offers (\w+)$"
 )
 
 
 def report(lines: Iterable[str], now: dt.datetime) -> list[str]:
-    """`removed_worktrees_with_work` counts the tabs that had something to ship after their
-    worktree went, and `work_without_a_button` those last seen offering nothing for it. The
-    last line stands, as a tab catches up with its session a few seconds late."""
+    """`kept_folders_with_work` counts the tabs that had something to ship after their
+    worktree went and Windows kept its folder: the ones that offered nothing.
+    `work_without_a_button` counts those last seen offering nothing for their work, folder
+    kept or gone. The last line stands, as a tab catches up with its session a few seconds
+    late. A line without the folder is from a build that did not say, and is passed over."""
     with_work = set()
     last: dict[str, bool] = {}
     for line in lines:
         match = LINE.match(line.rstrip())
         if match is None or dt.datetime.fromisoformat(match[1]) < now - WINDOW:
             continue
-        tab, work, offer = match[2], match[3], match[4]
-        if work != NOTHING:
+        tab, folder, work, offer = match[2], match[3], match[4], match[5]
+        if work != NOTHING and folder == "kept":
             with_work.add(tab)
         last[tab] = work != NOTHING and offer == NOTHING
     return [
-        f"removed_worktrees_with_work = {len(with_work)}",
+        f"kept_folders_with_work = {len(with_work)}",
         f"work_without_a_button = {sum(last.values())}",
     ]
 

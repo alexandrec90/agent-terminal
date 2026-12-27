@@ -59,5 +59,20 @@ def test_a_line_is_logged_again_only_when_it_changes(tab, tmp_path, caplog):
         noted.note(tab, tmp_path, "create", "")
         noted.note(tab, tmp_path, "create", "")
         noted.note(tab, tmp_path, "create", "create")
-    start = f"tab t lost its worktree {tab.cwd}, went on in {tmp_path} with create to ship"
+    start = (
+        f"tab t lost its worktree {tab.cwd}, its folder gone, went on in {tmp_path} with "
+        "create to ship"
+    )
     assert caplog.messages == [f"{start}, and offers nothing", f"{start}, and offers create"]
+
+
+def test_a_folder_windows_kept_is_told_from_one_that_is_gone(tab, tmp_path, caplog):
+    noted = RemovedWorktrees(
+        SessionBranches(tmp_path / "claude"), DeliveryReader(tmp_path / "devkit", tmp_path)
+    )
+    (tmp_path / "tree").mkdir()
+    with caplog.at_level("INFO"):
+        noted.note(tab, tmp_path, "create", "create")
+        (tmp_path / "tree").rmdir()
+        noted.note(tab, tmp_path, "create", "create")
+    assert ["its folder kept" in said for said in caplog.messages] == [True, False]

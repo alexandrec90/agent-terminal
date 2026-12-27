@@ -23,11 +23,21 @@ FAILED = "update failed: "
 IN_USE = ("being used by another process", "(os error 32)", "Access is denied", "(os error 5)")
 
 
-def updates(lines: Iterable[str], since: dt.datetime) -> tuple[int, int]:
-    """`(updates that ended, those stopped by a file still in use)`. What uv said runs over
-    several lines, the ones after the first with no timestamp of their own."""
-    ended = blocked = 0
-    started = failing = False
+# Nothing was updated and no window came back: the closed app was still running. Logged
+# before STARTED, and only by a helper that waits, so by none older than the fix.
+STAYED = "the app did not exit in "
+# The pull and uv's sync are each cut off long before this.
+UNENDED = dt.timedelta(hours=1)
+
+
+def updates(lines: Iterable[str], since: dt.datetime, now: dt.datetime) -> tuple[int, int, int]:
+    """`(updates that worked, those that did not, those stopped by a file still in use)`.
+    One did not work whatever stopped it: a refusal, an app that never exited, or a helper
+    that died with no word. What uv said runs over several lines, the ones after the first
+    with no timestamp of their own."""
+    done = failed = blocked = 0
+    started: dt.datetime | None = None
+    failing = False
     for line in lines:
         match = LINE.match(line)
         if match is None:
@@ -35,23 +45,35 @@ def updates(lines: Iterable[str], since: dt.datetime) -> tuple[int, int]:
         else:
             failing = False
             message = match[2]
-            if dt.datetime.fromisoformat(match[1]) < since:
+            at = dt.datetime.fromisoformat(match[1])
+            if at < since:
                 continue
             if message == STARTED:
-                started = True
-            elif started and message.startswith((DONE, FAILED)):
-                ended += 1
-                started = False
+                failed += started is not None
+                started = at
+            elif message.startswith(STAYED):
+                failed += 1
+            elif started is not None and message.startswith((DONE, FAILED)):
                 failing = message.startswith(FAILED)
+                failed += failing
+                done += not failing
+                started = None
         if failing and any(words in message for words in IN_USE):
             blocked += 1
             failing = False
-    return ended, blocked
+    if started is not None and now - started > UNENDED:
+        failed += 1
+    return done, failed, blocked
 
 
 def report(lines: Iterable[str], now: dt.datetime) -> list[str]:
-    ended, blocked = updates(lines, now - WINDOW)
-    return [f"updates = {ended}", f"updates_blocked_by_a_file_in_use = {blocked}"]
+    done, failed, blocked = updates(lines, now - WINDOW, now)
+    return [
+        f"updates = {done + failed}",
+        f"updates_that_worked = {done}",
+        f"updates_that_failed = {failed}",
+        f"updates_blocked_by_a_file_in_use = {blocked}",
+    ]
 
 
 def main(argv: list[str]) -> int:

@@ -1,8 +1,8 @@
 # An acceptance check (devkit's `scripts/acceptance.py`, `.claude/rules/local-e2e.md`).
 #
-# The app logs, for each Claude start it makes, whether Claude came up on the alternate
-# screen (its fullscreen renderer) or on the classic one, so the owner's own tabs are what
-# this measures.
+# The app logs, for each Claude start it makes, whether Claude is on the alternate screen
+# (its fullscreen renderer) or on the classic one five seconds after it is up, so the
+# owner's own tabs are what this measures.
 
 request = "There's still an issue with some tabs reverting to classic claude tui mode (not full screen). This was already addressed a few times in the past."
 symptom = "With \"tui\": \"fullscreen\" in the owner's Claude settings, some Claude tabs came up in the classic renderer instead (2026-12-17)."

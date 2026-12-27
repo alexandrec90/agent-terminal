@@ -4,10 +4,12 @@ import json
 import logging
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from agent_terminal import agents
+from agent_terminal import runner as runner_module
 from agent_terminal.attention import (
     BLOCKED,
     EXITED,
@@ -31,6 +33,7 @@ from agent_terminal.runner import (
     first_launch,
     judge_screen,
     note_dismissed_prompt,
+    note_screen,
     note_untyped_turn,
     restore_state,
     state_of,
@@ -111,7 +114,7 @@ def test_judge_screen_logs_the_renderer_once_past_the_trust_screen(tmp_path, cap
     assert live.screen is watch
     judge_screen(live, IDLE)
     assert live.screen is None
-    assert "came up on the fullscreen screen" in caplog.text
+    assert "settled on the fullscreen screen" in caplog.text
     caplog.clear()
     judge_screen(live, WORKING)
     assert caplog.text == ""
@@ -121,8 +124,59 @@ def test_judge_screen_calls_a_start_without_the_alternate_screen_classic(tmp_pat
     live = LiveTab(tab=make_tab(tmp_path), session=None)
     live.screen = ScreenWatch()
     caplog.set_level("INFO", logger="agent_terminal.runner")
-    judge_screen(live, IDLE)
-    assert "came up on the classic screen" in caplog.text
+    due = judge_screen(live, IDLE)
+    assert due is live.screen and caplog.text == ""
+    # A later report does not ask for a second look.
+    assert judge_screen(live, WORKING) is None
+    note_screen(live, due)
+    assert "settled on the classic screen" in caplog.text
+    assert live.screen is None
+
+
+def test_a_screen_entered_just_after_the_first_report_is_fullscreen(tmp_path, caplog):
+    """Claude Code 2.1.358 in the home folder, which asks for trust at every start: `idle`
+    came 30 ms before the alternate screen, and all 21 such starts were logged classic."""
+    live = LiveTab(tab=make_tab(tmp_path), session=None)
+    live.screen = ScreenWatch()
+    caplog.set_level("INFO", logger="agent_terminal.runner")
+    for state in (BLOCKED, "clear"):
+        assert judge_screen(live, state) is None
+    due = judge_screen(live, IDLE)
+    assert due is not None
+    due.feed("\x1b[?1049h")
+    note_screen(live, due)
+    assert "settled on the fullscreen screen" in caplog.text
+
+
+def test_a_start_over_before_its_screen_settled_is_not_judged(tmp_path, caplog):
+    live = LiveTab(tab=make_tab(tmp_path), session=None)
+    live.screen = ScreenWatch()
+    caplog.set_level("INFO", logger="agent_terminal.runner")
+    due = judge_screen(live, IDLE)
+    judge_screen(live, "clear")
+    assert due is not None and live.screen is None
+    note_screen(live, due)
+    assert caplog.text == ""
+
+
+def test_the_runner_looks_again_once_the_screen_has_settled(tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr(runner_module, "SCREEN_SETTLES_SECONDS", 0.01)
+    caplog.set_level("INFO", logger="agent_terminal.runner")
+
+    async def body(rig: Rig) -> None:
+        kept = rig.runner.add(make_tab(tmp_path))
+        kept.screen = ScreenWatch()
+        rig.runner._deliver(kept, "", ["7501;state=idle:app=claude-code"])
+        rig.runner._deliver(kept, "\x1b[?1049h", [])
+        gone = rig.runner.add(replace(make_tab(tmp_path), id="closed"))
+        gone.screen = ScreenWatch()
+        rig.runner._deliver(gone, "", ["7501;state=idle:app=claude-code"])
+        del rig.runner.live["closed"]
+        await asyncio.sleep(0.1)
+
+    run(tmp_path, body)
+    said = [m for m in caplog.messages if "settled on" in m]
+    assert said == ["claude tab t settled on the fullscreen screen"]
 
 
 def test_to_loop_runs_the_callback_on_the_loop():

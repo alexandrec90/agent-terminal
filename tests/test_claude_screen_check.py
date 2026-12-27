@@ -6,6 +6,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+from agent_terminal.runner import SCREEN_LINE
+
 SCRIPT = Path(__file__).resolve().parents[1] / "checks" / "claude_screen.py"
 spec = importlib.util.spec_from_file_location("claude_screen_check", SCRIPT)
 assert spec is not None and spec.loader is not None
@@ -16,7 +18,8 @@ NOW = dt.datetime(2026, 12, 18, 12, 0)
 
 
 def line(screen: str, day: str = "2026-12-17") -> str:
-    return f"{day} 10:00:00,123 INFO agent_terminal.runner: claude tab ab12 came up on the {screen} screen\n"
+    # The app's own wording, so a rewording there breaks this.
+    return f"{day} 10:00:00,123 INFO agent_terminal.runner: {SCREEN_LINE % ('ab12', screen)}\n"
 
 
 def values(*lines: str) -> dict[str, int]:
@@ -26,6 +29,11 @@ def values(*lines: str) -> dict[str, int]:
 def test_each_start_is_counted_and_classic_ones_apart():
     found = values(line("fullscreen"), line("classic"), line("fullscreen"))
     assert (found["claude_starts"], found["classic_starts"]) == (3, 1)
+
+
+def test_a_line_judged_before_the_screen_settled_is_not_read():
+    early = line("classic").replace("settled on", "came up on")
+    assert set(values(early).values()) == {0}
 
 
 def test_old_lines_and_other_lines_are_passed_over():

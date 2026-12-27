@@ -8,14 +8,19 @@ symptom = "QA of #167 (2026-12-24): Update, pressed in a window on the commit be
 asked = "2026-12-24"
 on = "DESKTOP-ML5F3PJ"
 # Nothing to judge until the owner has pressed Update in a window that has the fix.
-case = "updates"
+case = "updates_that_worked"
 
 run = [
   '"{python}" "{checkout}\checks\app_updates.py" "{home}\AppData\Local\AgentTerminal\agent-terminal.log"',
 ]
 
-[measure.updates]
+[measure.updates_that_worked]
 min = 2
+
+# Whatever stopped them: an update that ends in any refusal, or in no window, did not
+# replace the app.
+[measure.updates_that_failed]
+max = 0
 
 [measure.updates_blocked_by_a_file_in_use]
 max = 0

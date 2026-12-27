@@ -20,8 +20,12 @@ from agent_terminal.store import Tab
 
 log = logging.getLogger(__name__)
 
-LINE = "tab %s lost its worktree %s, went on in %s with %s to ship, and offers %s"
+LINE = "tab %s lost its worktree %s, its folder %s, went on in %s with %s to ship, and offers %s"
 NOTHING = "nothing"
+# Windows leaves the folder of a worktree some process stands in, emptied of its `.git`.
+# That is the case that once offered nothing, so the check tells it from the other.
+KEPT = "kept"
+GONE = "gone"
 
 
 def went_on_in(tab: Tab, session_folder: Path | None) -> Path | None:
@@ -68,7 +72,8 @@ class RemovedWorktrees:
     def note(self, tab: Tab, folder: Path, to_ship: str, offered: str) -> None:
         """`to_ship` is what landing `folder`'s work would take, `offered` what the tab
         shows: a land action each, or "" for none."""
-        said = (str(tab.cwd), str(folder), to_ship or NOTHING, offered or NOTHING)
+        left = KEPT if Path(str(tab.cwd)).is_dir() else GONE
+        said = (str(tab.cwd), left, str(folder), to_ship or NOTHING, offered or NOTHING)
         if self._said.get(tab.id) != said:
             self._said[tab.id] = said
             log.info(LINE, tab.id, *said)

@@ -20,6 +20,11 @@ LINE = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ \w+ [\w.]+: (.*)")
 RESTORING = re.compile(r"restoring \d+ tabs from ")
 WAITING = re.compile(r"local tab \S+: models unavailable: ")
 TOLD = "this PC's model: "
+# What the page is told while it draws the `Local model` line for a model not up yet, and
+# while it draws no line at all. `on` is neither: the models are back, so nothing waits.
+WAITED_WITH = (TOLD + "off", TOLD + "starting")
+NO_LINE = TOLD + "none here"
+BACK = TOLD + "on"
 
 
 def starts(lines: Iterable[str], since: dt.datetime) -> list[list[tuple[dt.datetime, str]]]:
@@ -40,15 +45,28 @@ def starts(lines: Iterable[str], since: dt.datetime) -> list[list[tuple[dt.datet
 
 
 def froze(start: list[tuple[dt.datetime, str]], end: dt.datetime) -> bool | None:
-    """Whether the page went unanswered in a start that had a local tab waiting. None for
-    a start with none waiting, or over too soon to say."""
+    """Whether the page showed no `Local model` line for longer than `ANSWER_WITHIN` in a
+    start that had a local tab waiting: never told, told late, or told there is no model
+    here, which hides the line. None for a start with none waiting, one over too soon to
+    say, or one whose models came back before the line was due."""
     opened = start[0][0]
     if not any(WAITING.match(text) and at - opened <= ANSWER_WITHIN for at, text in start):
         return None
-    told = next((at for at, text in start if text.startswith(TOLD)), None)
-    if told is not None:
-        return told - opened > ANSWER_WITHIN
-    return True if end - opened > ANSWER_WITHIN else None
+    missing: dt.datetime | None = opened
+    shown = False
+    for at, text in start:
+        if text == NO_LINE:
+            missing = missing or at
+        elif text in WAITED_WITH or text == BACK:
+            if missing is not None and at - missing > ANSWER_WITHIN:
+                return True
+            if text == BACK:
+                # The wait is over, and what the page shows from here is another matter.
+                return False if shown else None
+            missing, shown = None, True
+    if missing is not None and end - missing > ANSWER_WITHIN:
+        return True
+    return False if shown else None
 
 
 def report(lines: Iterable[str], now: dt.datetime, since: dt.datetime | None = None) -> list[str]:

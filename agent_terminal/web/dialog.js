@@ -62,7 +62,11 @@ export class NewTabDialog {
     this.past = new PastSessions(
       requests,
       () => this.dialog.close(),
-      () => this.agent(),
+      {
+        agent: () => this.agent(),
+        isOpen: () => this.dialog.open,
+        canStart: () => !this.start.disabled,
+      },
     );
     this.requested = null;
     this.folder = null;

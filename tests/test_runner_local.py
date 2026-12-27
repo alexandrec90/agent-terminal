@@ -35,7 +35,7 @@ def live_tab(repo: Path, client: str = "aider", **fields) -> LiveTab:
         local_client=client,
         **fields,
     )
-    # `cut_worktree` reads only the tab, so no process stands behind it.
+    # `cut_worktree` runs before the tab has a process, so there is no session to give it.
     return LiveTab(tab=tab, session=cast(Session, None))
 
 

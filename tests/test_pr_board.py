@@ -1,3 +1,5 @@
+# The board's log of a removed worktree is asserted here word for word.
+# run-tests: reads agent_terminal/removed_worktrees.py
 import asyncio
 import json
 import subprocess
@@ -543,7 +545,7 @@ def test_what_a_tab_offers_once_its_worktree_is_gone_is_logged_once(tmp_path, ca
         await rig.board.check_delivery()
         await rig.board.check_delivery()
         expected.append(
-            f"tab t lost its worktree {tab.cwd}, went on in {rig.key()}"
+            f"tab t lost its worktree {tab.cwd}, its folder gone, went on in {rig.key()}"
             " with create to ship, and offers create"
         )
 

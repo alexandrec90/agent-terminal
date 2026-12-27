@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import os
 import time
 import uuid
@@ -31,12 +30,7 @@ from agent_terminal.prs import MERGED
 from agent_terminal.settings import Settings
 from agent_terminal.store import Tab
 
-log = logging.getLogger(__name__)
-
 Handler = Callable[[dict[str, Any]], Awaitable[None]]
-
-# Read by `checks/page_link.py`.
-LISTED_LINE = "new-session dialog: past sessions listed: %s, after %d ms, Start usable: %s"
 
 # The newest this many are offered. Each costs a read of its transcript's tail, and a
 # project's main checkout can hold hundreds.
@@ -308,17 +302,7 @@ class SessionHistory:
 
     def handlers(self) -> dict[str, Handler]:
         """The message types answered here."""
-        return {
-            "past_sessions": self._on_list,
-            "past_sessions_shown": self._on_shown,
-            "resume_session": self._on_resume,
-        }
-
-    async def _on_shown(self, message: dict[str, Any]) -> None:
-        """What the dialog showed: the list in, or still loading after a long wait."""
-        listed = "yes" if message["listed"] else "no"
-        usable = "yes" if message["can_start"] else "no"
-        log.info(LISTED_LINE, listed, int(message["waited_ms"]), usable)
+        return {"past_sessions": self._on_list, "resume_session": self._on_resume}
 
     async def _sessions(self, folder: Path, open_ids: set[str]) -> list[PastSession]:
         return await self._loop.run_in_executor(

@@ -482,24 +482,6 @@ def test_describe_without_a_repository(tmp_path, settings):
     asyncio.run(go())
 
 
-class TestShown:
-    def test_what_the_dialog_showed_is_logged(self, settings, repository, caplog):
-        caplog.set_level("INFO", logger="agent_terminal.history")
-
-        async def go():
-            rig = Rig(settings, repository, asyncio.get_running_loop())
-            shown = rig.handlers["past_sessions_shown"]
-            await shown({"listed": True, "waited_ms": 212, "can_start": True})
-            await shown({"listed": False, "waited_ms": 10000, "can_start": False})
-
-        asyncio.run(go())
-        start = "new-session dialog: past sessions listed:"
-        assert caplog.messages == [
-            f"{start} yes, after 212 ms, Start usable: yes",
-            f"{start} no, after 10000 ms, Start usable: no",
-        ]
-
-
 class TestResume:
     @run
     async def test_resumes_a_session_found_on_disk(rig):

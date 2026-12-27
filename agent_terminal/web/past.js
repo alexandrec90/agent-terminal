@@ -9,8 +9,6 @@ const AGENT_NAMES = { claude: "Claude", codex: "Codex", local: "Local" };
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
-// A list still not in after this is logged as stuck.
-const STUCK_MS = 10_000;
 
 export function ago(seconds) {
   if (seconds < MINUTE) return "just now";
@@ -97,12 +95,10 @@ export function renderPastSessions(container, sessions, now, resume, agent = nul
 // The dialog's list of them. Only a group has a project to look in for its other sessions.
 // `agent` reads the provider chosen in the dialog; the list shows that provider's alone.
 export class PastSessions {
-  // `view` reads the dialog around the list: `agent()`, `isOpen()` and `canStart()`.
-  constructor(requests, close, view) {
+  constructor(requests, close, agent) {
     this.requests = requests;
     this.close = close;
-    this.agent = view.agent;
-    this.view = view;
+    this.agent = agent;
     this.fixed = null;
     this.sessions = null;
     this.field = document.getElementById("resume-field");
@@ -110,33 +106,16 @@ export class PastSessions {
   }
 
   open(fixed) {
-    clearTimeout(this.timer);
     this.fixed = fixed;
     this.field.hidden = fixed === null;
     if (!fixed) return;
-    this.openedAt = performance.now();
     this.render(null);
     this.requests.listPast(fixed.path);
-    this.timer = setTimeout(() => {
-      if (this.view.isOpen() && this.sessions === null) this.report(false);
-    }, STUCK_MS);
   }
 
   // The backend's list; it may come twice, the second time with what GitHub said.
   set(message) {
-    if (message.requested !== this.fixed?.path) return;
-    if (this.sessions === null) this.report(true);
-    this.render(message.sessions);
-  }
-
-  // What the user sees, for the app's log: once the list is in, and once when it is not
-  // after `STUCK_MS`. Said over a lost connection, it is sent when that is back.
-  report(listed) {
-    this.requests.pastShown({
-      listed,
-      waited_ms: Math.round(performance.now() - this.openedAt),
-      can_start: this.view.canStart(),
-    });
+    if (message.requested === this.fixed?.path) this.render(message.sessions);
   }
 
   // Another provider chosen: the same list, filtered afresh.

@@ -45,21 +45,14 @@ ALTERNATE_SCREEN = "\x1b[?1049h"
 # process ended this long after that report, or this long after its launch with none.
 BOOTED_AFTER_REPORT_SECONDS = 12.0
 BOOTED_AFTER_LAUNCH_SECONDS = 30.0
-# How long after its first report a start may still enter the alternate screen.
-SCREEN_SETTLES_SECONDS = 5.0
-# Read by `checks/claude_screen.py`.
-SCREEN_LINE = "claude tab %s settled on the %s screen"
 
 
 class ScreenWatch:
     """Whether a start has entered the alternate screen, in output cut into any chunks.
-    Claude Code does so before its first status report when it renders fullscreen, or,
-    when it had to ask for trust first, some 30 ms after it (2.1.358)."""
+    Claude Code does so before its first status report when it renders fullscreen."""
 
     def __init__(self) -> None:
         self.entered = False
-        # Claude has reported itself up, so a verdict is due.
-        self.reported = False
         self._tail = ""
 
     def feed(self, text: str) -> None:
@@ -140,40 +133,19 @@ def _seen(live: LiveTab) -> tuple[object, ...]:
     return (live.status, tab.attention, tab.parked, tab.title, live.awaiting_trust)
 
 
-def judge_screen(live: LiveTab, state: str) -> ScreenWatch | None:
-    """Log, once a Claude start first reports itself up, that it came up fullscreen. One
-    not on the alternate screen yet may be about to enter it, so its watch is returned,
-    for `note_screen` to be called with after `SCREEN_SETTLES_SECONDS`.
-
-    Its trust screen comes first and may be drawn either way, so it is not judged, nor is
-    the `clear` that ends it. A `clear` after the report is Claude gone."""
+def judge_screen(live: LiveTab, state: str) -> None:
+    """Log, once a Claude start first reports itself up, which renderer it came up on.
+    Its trust screen comes first and may be drawn either way, and `clear` is the shell
+    saying Claude has gone, so neither is judged."""
     watch = live.screen
-    if watch is None or state == attention.BLOCKED:
-        return None
-    if state == "clear":
-        if watch.reported:
-            live.screen = None
-        return None
-    if watch.reported:
-        return None
-    watch.reported = True
+    if watch is None or state in (attention.BLOCKED, "clear"):
+        return
+    live.screen = None
     if live.booting_until is not None:
         booted = time.monotonic() + BOOTED_AFTER_REPORT_SECONDS
         live.booting_until = min(live.booting_until, booted)
-    if not watch.entered:
-        return watch
-    note_screen(live, watch)
-    return None
-
-
-def note_screen(
-    live: LiveTab, watch: ScreenWatch, is_open: Callable[[LiveTab], bool] = lambda _live: True
-) -> None:
-    """Log which renderer the start `watch` belongs to is on, unless that start is over."""
-    if live.screen is not watch or not is_open(live):
-        return
-    live.screen = None
-    log.info(SCREEN_LINE, live.tab.id, "fullscreen" if watch.entered else "classic")
+    screen = "fullscreen" if watch.entered else "classic"
+    log.info("claude tab %s came up on the %s screen", live.tab.id, screen)
 
 
 def _settle(live: LiveTab, before: tuple[object, ...]) -> bool:
@@ -547,11 +519,7 @@ class TabRunner:
         before = _seen(live)
         state = attention.parse_program_state(payload)
         if state is not None:
-            unsettled = judge_screen(live, state)
-            if unsettled is not None:
-                self._loop.call_later(
-                    SCREEN_SETTLES_SECONDS, note_screen, live, unsettled, self.is_open
-                )
+            judge_screen(live, state)
             self._take_state(live, state)
         title = attention.parse_title(payload)
         if title is not None:

@@ -16,11 +16,8 @@ from collections.abc import Iterable
 from pathlib import Path
 
 WINDOW = dt.timedelta(days=14)
-# Builds before 2026-12-27 logged "came up on the ... screen", judged 30 ms too soon where
-# Claude had asked for trust first: a tab in the home folder read as classic at every start
-# and was fullscreen. Those lines say nothing either way, so they are not read.
 LINE = re.compile(
-    r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ \w+ [\w.]+: claude tab \w+ settled on the (\w+) screen"
+    r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ \w+ [\w.]+: claude tab \w+ came up on the (\w+) screen"
 )
 
 

@@ -88,6 +88,7 @@ const dialog = new NewTabDialog({
     send({ type: "local_option_shown", answered_by: answeredBy, offered }),
   prepare: (path) => send({ type: "prepare_worktree", path }),
   listPast: (path) => send({ type: "past_sessions", path }),
+  pastShown: (seen) => send({ type: "past_sessions_shown", ...seen }),
   resume: (choice) => send({ type: "resume_session", ...choice }),
   listRemote: () => send({ type: "list_remote_repos" }),
   clone: (fullName) => send({ type: "clone_repo", full_name: fullName }),

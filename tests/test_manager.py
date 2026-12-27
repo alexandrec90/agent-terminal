@@ -1754,7 +1754,8 @@ async def test_a_trusted_start_is_left_to_the_users_renderer(rig):
 
 
 @run
-async def test_the_screen_a_claude_start_came_up_on_is_logged(rig, caplog):
+async def test_the_screen_a_claude_start_came_up_on_is_logged(rig, caplog, monkeypatch):
+    monkeypatch.setattr("agent_terminal.runner.SCREEN_SETTLES_SECONDS", 0.0)
     await rig.hello()
     fullscreen = await rig.create()
     classic = await rig.create()
@@ -1764,10 +1765,11 @@ async def test_the_screen_a_claude_start_came_up_on_is_logged(rig, caplog):
         await rig.output(fullscreen["id"], "49h" + status("idle"))
         await rig.output(classic["id"], "plain text" + status("idle"))
         await rig.output(fullscreen["id"], status("working"))
+        await settle(lambda: any("classic" in m for m in caplog.messages))
     said = [m for m in caplog.messages if m.startswith("claude tab")]
     assert said == [
-        f"claude tab {fullscreen['id']} came up on the fullscreen screen",
-        f"claude tab {classic['id']} came up on the classic screen",
+        f"claude tab {fullscreen['id']} settled on the fullscreen screen",
+        f"claude tab {classic['id']} settled on the classic screen",
     ]
 
 

@@ -4,7 +4,7 @@ import datetime as dt
 import importlib.util
 from pathlib import Path
 
-from agent_terminal.model_power import MODEL_LINE
+from agent_terminal.model_power import MODEL_LINE, OFF, ON, STARTING
 
 SCRIPT = Path(__file__).resolve().parents[1] / "checks" / "local_waits.py"
 spec = importlib.util.spec_from_file_location("local_waits_check", SCRIPT)
@@ -44,6 +44,43 @@ def test_a_page_never_told_froze():
     log = [opened("10:00:00"), line("10:00:01", WAITING)]
     assert values(*log) == (1, 1)
     assert values(*log, line("10:05:00", "app closing"), opened("10:06:00")) == (1, 1)
+
+
+def told(clock: str, state: str) -> str:
+    return line(clock, MODEL_LINE % state)
+
+
+START = (opened("10:00:00"), line("10:00:01", WAITING))
+
+
+def test_a_page_told_there_is_no_model_here_shows_no_line():
+    """`none here` hides the line, so it is the owner's symptom and not an answer."""
+    hidden = [*START, told("10:00:03", "none here")]
+    assert values(*hidden) == (1, 1)
+    # The router was slow to come up: the line is there well within the time.
+    assert values(*hidden, told("10:00:15", "off")) == (1, 0)
+    assert values(*hidden, told("10:01:45", "off")) == (1, 1)
+
+
+def test_a_line_that_goes_while_the_tab_waits_is_missed():
+    gone = [*START, told("10:00:03", "off"), told("10:05:00", "none here")]
+    assert values(*gone) == (1, 1)
+    assert values(*gone, told("10:05:10", "off")) == (1, 0)
+
+
+def test_models_back_end_the_wait():
+    # Turned on from the line: what comes after is no part of the wait.
+    turned_on = [*START, told("10:00:03", "off"), told("10:02:00", "starting")]
+    after = [told("10:03:00", "on"), told("11:00:00", "none here")]
+    assert values(*turned_on, *after) == (1, 0)
+    # Back before the line was due, so the case never came up; back late, so it was missed.
+    assert values(*START, told("10:00:05", "on")) == (0, 0)
+    assert values(*START, told("10:01:45", "on")) == (1, 1)
+
+
+def test_the_check_reads_the_states_the_app_tells():
+    states = {MODEL_LINE % OFF, MODEL_LINE % STARTING}
+    assert states == set(check.WAITED_WITH) and MODEL_LINE % ON == check.BACK
 
 
 def test_a_start_over_at_once_says_nothing():

@@ -891,7 +891,12 @@ def test_a_socket_lost_in_use_comes_back_with_what_was_asked_meanwhile(tmp_path)
         # The tab that was open still answers.
         await window.type_into(tab, "ask\r")
         await window.wait_class(tab, has("attention"), "the first tab's agent")
-        assert "page reconnected after" in app_log(app)
+        log = app_log(app)
+        assert "page reconnected after" in log
+        # `checks/page-survives-sleep.toml` judges the owner's own window by this line.
+        listed = "new-session dialog: past sessions listed: yes, after "
+        assert listed in log.split("page reconnected after")[1]
+        assert "Start usable: yes" in log.split(listed)[1]
 
     scenario(tmp_path, body)
 

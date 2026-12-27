@@ -1,7 +1,8 @@
 # An acceptance check (devkit's `scripts/acceptance.py`, `.claude/rules/local-e2e.md`).
 #
 # The page asks for this PC's model as it opens, and the app logs its answer. While a
-# waiting local tab held the page up, that answer came only once the models were back.
+# waiting local tab held the page up, that answer came only once the models were back. An
+# answer that there is no model here hides the `Local model` line, so it counts as none.
 
 request = "With every model off, a Local tab waits (`models down, retrying`), and a line in the sidebar and in the dialog says `Local model: off` with a **Turn on** button (promised by #179)."
 symptom = "2026-12-24, robo QA: the app opened on a saved Local tab with every model off and the whole page froze for 105 s, until the model was started from outside the app. No Local model line, the dialog stuck at 'Checking whether your own models are running', and closing the tab did nothing."
@@ -17,5 +18,6 @@ run = [
 [measure.starts_with_a_local_tab_waiting]
 min = 1
 
+# Those with no `off` or `starting` line shown for over 30 seconds of the wait.
 [measure.starts_that_froze]
 max = 0

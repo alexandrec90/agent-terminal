@@ -245,6 +245,12 @@ class TestCommitEverything:
         assert run_git(tmp_path, "ls-files") == ""
 
 
+def test_git_is_run_with_the_variables_asked_for(repository, tmp_path):
+    own = {"GIT_INDEX_FILE": str(tmp_path / "own-index")}
+    assert run_git(repository, "ls-files") != ""
+    assert run_git(repository, "ls-files", env=own) == ""
+
+
 class TestContainsCommit:
     def test_within_another_commit(self, repository):
         first = run_git(repository, "rev-parse", "HEAD").strip()

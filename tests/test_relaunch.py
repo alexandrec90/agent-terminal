@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -9,14 +10,19 @@ import pytest
 from agent_terminal import relaunch as module
 from agent_terminal.instance import acquire_instance_lock
 from agent_terminal.relaunch import (
+    APP_EXE,
+    HELD,
     MACHINE_ENVIRONMENT,
+    REPLACED,
     UPDATING,
     USER_ENVIRONMENT,
     UpdateResult,
     apply_update,
     fresh_path,
     head_commit,
+    in_use,
     launch_relaunch,
+    log_files,
     main,
     parse_args,
     registry_path,
@@ -184,6 +190,68 @@ def test_an_update_runs_every_step_and_logs_them(tmp_path):
     assert "$ git pull --ff-only origin main" in log_file.read_text(encoding="utf-8")
 
 
+# What uv 0.14 printed on 2026-12-27 for a rebuilt app, with a bump and a new package added.
+SYNCED = """Resolved 49 packages in 1ms
+Prepared 1 package in 1.75s
+Uninstalled 2 packages in 2ms
+Installed 3 packages in 16ms
+ ~ agent-terminal==0.1.0 (from file:///C:/vs-code/agent-terminal)
+ - ruff==0.17.6
+ + ruff==0.17.7
+ + new-one==1.0"""
+
+
+def test_an_update_says_which_installed_packages_it_replaced(tmp_path):
+    log_file = tmp_path / "update.log"
+    result = apply_update(tmp_path, "main", log_file, run=Steps(output=SYNCED), uv="uv")
+    assert result.replaced == ("agent-terminal", "ruff")
+    nothing = Steps(output="Resolved 49 packages in 39ms\nChecked 49 packages in 103ms")
+    assert apply_update(tmp_path, "main", log_file, run=nothing, uv="uv").replaced == ()
+
+
+def test_a_program_is_in_use_while_it_cannot_be_written(tmp_path, monkeypatch):
+    exe = tmp_path / APP_EXE
+    assert not in_use(exe), "none is installed off Windows"
+    exe.write_bytes(b"MZ")
+    assert not in_use(exe)
+    assert exe.read_bytes() == b"MZ"
+
+    def refused(*_: Any) -> None:
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(Path, "open", refused)
+    assert in_use(exe)
+
+
+@pytest.mark.ci_e2e
+def test_a_running_program_is_in_use(tmp_path):
+    """Only Windows locks a running program."""
+    exe = tmp_path / "waits.exe"
+    shutil.copy(Path(os.environ["SystemRoot"]) / "System32" / "ping.exe", exe)
+    running = subprocess.Popen(
+        [str(exe), "-n", "60", "127.0.0.1"],
+        stdout=subprocess.DEVNULL,
+        creationflags=module.NO_WINDOW,
+    )
+    try:
+        assert in_use(exe)
+    finally:
+        running.kill()
+        running.wait()
+
+
+def test_what_an_update_did_to_the_files_is_logged(tmp_path, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    exe = tmp_path / APP_EXE
+    monkeypatch.setattr(module, "in_use", lambda _exe: True)
+    log_files(UpdateResult(True, "sync", replaced=("agent-terminal", "ruff")), exe)
+    log_files(UpdateResult(True, "sync"), exe)
+    log_files(UpdateResult(False, "sync", "refused"), exe)
+    monkeypatch.setattr(module, "in_use", lambda _exe: False)
+    log_files(UpdateResult(True, "sync"), exe)
+    assert caplog.messages == [REPLACED % "agent-terminal, ruff", HELD % APP_EXE]
+
+
 def test_an_update_stops_at_the_first_failure(tmp_path):
     run = Steps(failing="pull")
     log_file = tmp_path / "update.log"
@@ -246,7 +314,7 @@ def test_main_updates_records_and_starts_the_app(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(
         module,
         "apply_update",
-        lambda *_: UpdateResult(True, "uv sync --all-extras", "", 1.0),
+        lambda *_: UpdateResult(True, "uv sync --all-extras", "", 1.0, ("agent-terminal",)),
     )
     heads = iter(["aaa", "bbb"])
     monkeypatch.setattr(module, "head_commit", lambda _checkout: next(heads))
@@ -255,7 +323,11 @@ def test_main_updates_records_and_starts_the_app(tmp_path, monkeypatch, caplog):
     assert record["ok"] is True
     assert record["detail"] == "aaa → bbb"
     assert started[0][1:] == ["-m", "agent_terminal"]
-    assert UPDATING in caplog.messages, "`checks/app_updates.py` counts updates by this line"
+    assert caplog.messages[-3:] == [
+        UPDATING,
+        REPLACED % "agent-terminal",
+        "update done: aaa → bbb",
+    ], "`checks/app_updates.py` counts updates by these lines, in this order"
 
 
 def test_an_update_with_nothing_to_pull_names_the_commit_it_restarted_on():

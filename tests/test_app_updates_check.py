@@ -2,6 +2,7 @@
 
 import datetime as dt
 import importlib.util
+import sys
 from pathlib import Path
 
 from agent_terminal import relaunch
@@ -10,6 +11,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "checks" / "app_updates.py"
 spec = importlib.util.spec_from_file_location("app_updates_check", SCRIPT)
 assert spec is not None and spec.loader is not None
 check = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = check  # where `@dataclass` looks its module up
 spec.loader.exec_module(check)
 
 NOW = dt.datetime(2026, 12, 24, 12, 0)
@@ -29,9 +31,39 @@ def line(message: str, day: str = "2026-12-24") -> str:
 def updates(*lines: str) -> tuple[int, int, int]:
     """`(worked, failed, blocked by a file in use)`."""
     ended, *found = (int(row.split(" = ")[1]) for row in check.report(lines, NOW))
-    worked, failed, blocked = found
+    worked, _replaced_app, failed, blocked = found
     assert ended == worked + failed
     return worked, failed, blocked
+
+
+def replaced_app(*lines: str) -> int:
+    return check.updates(lines, NOW - check.WINDOW, NOW).replaced_app
+
+
+def update_that_replaced(*packages: str) -> list[str]:
+    # The helper's own wording, so a rewording there breaks this.
+    said = [line(relaunch.REPLACED % ", ".join(packages))] if packages else []
+    return [line(relaunch.UPDATING), *said, line("update done: aaa → bbb")]
+
+
+def test_only_an_update_that_replaced_the_apps_exe_is_the_case():
+    """Five updates that replaced nothing once passed for the fix of a file in use."""
+    assert replaced_app(*update_that_replaced() * 5) == 0
+    assert replaced_app(*update_that_replaced("ruff", "agent-terminal-plugin")) == 0
+    assert replaced_app(*update_that_replaced("agent-terminal", "ruff")) == 1
+    assert replaced_app(*update_that_replaced("agent-terminal"), *update_that_replaced()) == 1
+
+
+def test_one_that_failed_after_replacing_files_is_no_case():
+    begun, said, _done = update_that_replaced("agent-terminal")
+    assert replaced_app(begun, said, line("update failed: no")) == 0
+    assert replaced_app(begun, said, *update_that_replaced()) == 0
+
+
+def test_a_closed_app_still_running_shows_on_an_update_with_nothing_to_replace():
+    begun, done = update_that_replaced()
+    held = line(relaunch.HELD % relaunch.APP_EXE)
+    assert updates(begun, held, done) == (1, 0, 1)
 
 
 def test_an_update_that_worked_is_counted():
@@ -86,6 +118,7 @@ def test_main_reads_the_log(tmp_path, capsys):
     assert capsys.readouterr().out.splitlines() == [
         "updates = 1",
         "updates_that_worked = 1",
+        "updates_that_replaced_the_app_exe = 0",
         "updates_that_failed = 0",
         "updates_blocked_by_a_file_in_use = 0",
     ]

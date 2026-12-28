@@ -2,9 +2,11 @@
 #
 # The app logs, for each of the owner's own tabs whose worktree was removed while it was
 # open, whether Windows kept the emptied folder, the folder its session went on in, what
-# that folder has to ship, and what the tab offers. This counts the tabs left with work to
-# ship and no button for it. Only a tab whose folder was kept is the case: one whose folder
-# went offered Create PR all along.
+# that folder has to ship, and what the tab offers. This counts the tabs whose work stood
+# for over a minute, the app being open, without the button that ships it, whatever became
+# of the work after: 40 seconds is what the owner saw when it worked. Only a tab whose
+# folder was kept is the case, and only once its button came or that minute passed: one
+# whose folder went offered Create PR all along.
 
 request = "A tab whose worktree was reaped offers \"Create PR\" for the work it went on with (promised by #149)."
 symptom = "2026-12-23, robo QA on real Claude tabs in d2r-tools: a tab the app had brought back after a restart had its worktree removed, and its session went on in another worktree with an uncommitted file. Over 2 minutes and one more restart it never offered Create PR. Windows had kept the removed worktree's folder, empty, because the tab's Claude ran in it. A tab that did not run in its folder offered Create PR within 40 seconds."
@@ -13,6 +15,9 @@ on = "DESKTOP-ML5F3PJ"
 # Nothing to judge until a worktree is removed, its folder kept, under an open tab that
 # goes on working.
 case = "kept_folders_with_work"
+# Three removed worktrees went on with work in the two weeks before 2026-12-27, and the app
+# did not yet log which of their folders were kept.
+case_days = 45
 
 run = [
   '"{python}" "{checkout}\checks\removed_worktrees.py" "{home}\AppData\Local\AgentTerminal\agent-terminal.log"',
@@ -22,5 +27,5 @@ run = [
 min = 1
 
 # Of every tab with a removed worktree, folder kept or gone.
-[measure.work_without_a_button]
+[measure.work_without_its_button]
 max = 0

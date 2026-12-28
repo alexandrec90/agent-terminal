@@ -19,6 +19,7 @@ import importlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -40,8 +41,14 @@ STEP_TIMEOUT_SECONDS = 600
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MACHINE_ENVIRONMENT = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 USER_ENVIRONMENT = "Environment"
-# Read by `checks/app_updates.py`.
+# The next three are read by `checks/app_updates.py`.
 UPDATING = "the app has exited; updating"
+REPLACED = "uv sync replaced: %s"
+HELD = "%s is still in use though the app has closed"
+APP_EXE = "agent-terminal.exe"
+# A package whose installed files uv took away: ` - ` for good or for another version, ` ~ `
+# to install the same version again.
+TAKEN_AWAY = re.compile(r"^ [-~] ([\w.-]+)==", re.MULTILINE)
 
 Run = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -55,6 +62,9 @@ class UpdateResult:
     step: str
     detail: str = ""
     at: float = 0.0
+    # The installed packages `uv sync` replaced. Most updates replace none, as the app's
+    # own code is read from the checkout, and those cannot meet a file in use.
+    replaced: tuple[str, ...] = ()
 
 
 def wait_for_exit(
@@ -144,10 +154,32 @@ def apply_update(
         if done.returncode != 0:
             result = UpdateResult(False, shown, said or f"exited {done.returncode}", time.time())
             break
-        result = UpdateResult(True, shown, "", time.time())
+        result = UpdateResult(True, shown, "", time.time(), tuple(TAKEN_AWAY.findall(said)))
     log_file.parent.mkdir(parents=True, exist_ok=True)
     log_file.write_text("\n".join(transcript) + "\n", encoding="utf-8")
     return result
+
+
+def in_use(program: Path) -> bool:
+    """Whether some process still runs `program`: Windows opens no running program for
+    writing, and lets no one remove it."""
+    try:
+        with program.open("r+b"):
+            return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def log_files(result: UpdateResult, exe: Path) -> None:
+    """Log what `uv sync` replaced. When it had nothing to replace, log whether it could not
+    have: the closed app still running from `exe`, some seconds on. A file just installed is
+    not asked about, as a virus scanner may have it open."""
+    if result.replaced:
+        log.info(REPLACED, ", ".join(result.replaced))
+    elif result.ok and in_use(exe):
+        log.warning(HELD, exe.name)
 
 
 def head_commit(checkout: Path, run: Run = subprocess.run) -> str:
@@ -214,6 +246,7 @@ def main(argv: list[str] | None = None) -> int:
         log.info(UPDATING)
         before = head_commit(args.checkout)
         result = apply_update(args.checkout, settings.update_branch, settings.update_log_file)
+        log_files(result, Path(sys.executable).with_name(APP_EXE))
         after = head_commit(args.checkout)
         detail = result.detail if not result.ok else update_detail(before, after)
         record = {**asdict(result), "detail": detail, "log": str(settings.update_log_file)}

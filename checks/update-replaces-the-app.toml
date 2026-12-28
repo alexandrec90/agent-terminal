@@ -7,20 +7,27 @@ request = "The app's Update button runs `uv sync` with the Python in the checkou
 symptom = "QA of #167 (2026-12-24): Update, pressed in a window on the commit before it, ended in `Update failed at uv sync --all-extras`: `.venv/Scripts/agent-terminal.exe` was in use by another process, 6 s after the window had closed. The closed app was still running, waiting for a `gh` call."
 asked = "2026-12-24"
 on = "DESKTOP-ML5F3PJ"
-# Nothing to judge until the owner has pressed Update in a window that has the fix.
-case = "updates_that_worked"
+# Nothing to judge until an Update the owner pressed has replaced `agent-terminal.exe`, the
+# file that was in use. uv replaces it only when `pyproject.toml` has changed, about once a
+# month, so the wait is longer than the usual two weeks. An update that replaced nothing, or
+# only other packages, is no case, however many there are.
+case = "updates_that_replaced_the_app_exe"
+case_days = 60
 
 run = [
   '"{python}" "{checkout}\checks\app_updates.py" "{home}\AppData\Local\AgentTerminal\agent-terminal.log"',
 ]
 
-[measure.updates_that_worked]
-min = 2
+[measure.updates_that_replaced_the_app_exe]
+min = 1
 
 # Whatever stopped them: an update that ends in any refusal, or in no window, did not
 # replace the app.
 [measure.updates_that_failed]
 max = 0
 
+# Asked of every update, those with nothing to replace too: the helper then tries whether
+# `agent-terminal.exe` could have been replaced, so a closed app still running shows here
+# on any press of Update.
 [measure.updates_blocked_by_a_file_in_use]
 max = 0

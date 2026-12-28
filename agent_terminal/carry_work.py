@@ -150,7 +150,9 @@ def _put(folder: Path, commit: str, head: str) -> None:
     _git(folder, "reset", "--quiet", head)
 
 
-def _replace(repository: Path, folder: Path, session_id: str, work: Work, known: str | None) -> None:
+def _replace(
+    repository: Path, folder: Path, session_id: str, work: Work, known: str | None
+) -> None:
     """Move a worktree that stands here on to `work`."""
     mine = capture(folder)
     if mine == work:

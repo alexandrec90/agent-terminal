@@ -427,9 +427,7 @@ class Carrier:
             raise Diverged("this PC's conversation has gone on by itself")
         return carry_transcript.held_parts(here, entry.parts)
 
-    def _fetch_transcript(
-        self, entry: Entry, here: Path | None, held: int, scratch: Path
-    ) -> Path:
+    def _fetch_transcript(self, entry: Entry, here: Path | None, held: int, scratch: Path) -> Path:
         wanted = entry.parts[held:]
         packed = [scratch / f"{number}.gz" for number in range(len(wanted))]
         if wanted:

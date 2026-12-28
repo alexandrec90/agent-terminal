@@ -495,6 +495,8 @@ class App:
             env["AGENT_TERMINAL_PR_POLL_SECONDS"] = "1"
             env["AGENT_TERMINAL_LOCAL_ROUTER_URL"] = self.router_url
             env["AGENT_TERMINAL_LOCAL_CLIENTS_DIR"] = str(self.base / "offline-ai" / "clients")
+            # Empty unless a test puts `fake_offline_ai`'s stand-in there.
+            env["AGENT_TERMINAL_OFFLINE_AI_DIR"] = str(self.base / "offline-ai")
             # Never Anthropic's: a file a test writes, read as the endpoint's reply.
             env["AGENT_TERMINAL_USAGE_URL"] = self.usage_reply.as_uri()
             env["AGENT_TERMINAL_USAGE_POLL_SECONDS"] = "1"

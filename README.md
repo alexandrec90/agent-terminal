@@ -165,6 +165,32 @@ the host keeps the agents for an hour (`AGENT_TERMINAL_HOST_ORPHAN_SECONDS`) for
 launch to take back. If the host cannot start, the app runs the agents itself as it did
 before, and a restart ends them.
 
+### Carrying on at another PC
+
+A Claude tab open on one of your PCs can be opened on another, with its conversation, its
+worktree, its commits and its uncommitted changes. The PC it came from can be off: each
+PC leaves its sessions on one that stays on, and reads the others' from there.
+
+To set it up, name that PC in `sync-host.txt` in each PC's data directory
+(`%LOCALAPPDATA%\AgentTerminal`), as `ssh <name>` reaches it without a password, or set
+`AGENT_TERMINAL_SYNC_HOST`. It needs an SSH server and nothing of this app: the sessions
+are plain files in `.agent-terminal-sync` in its home. They hold whole conversations, so
+make it a PC only you use. A folder's path works too. The projects must be cloned at the
+same paths on every PC.
+
+| The sidebar shows | Do |
+| --- | --- |
+| **Other PCs**, under the groups | Click a session to open it here |
+| a tab with *continued on …* | Click the chip, or just wake the tab: it picks up what the other PC did |
+| a tab with *also changed on …* | You went on with it in both places. Click the chip to open the other side as a second tab, in a worktree and branch of its own. Nothing is overwritten |
+
+A session is saved a few seconds after each turn ends, so shut a laptop once its agents
+have stopped. An agent cut off mid-turn arrives as of its last finished turn.
+
+What does not travel: files git ignores (`.env`, build output), the uncommitted files of a
+tab in a project's own checkout rather than a worktree, which changes were staged, and
+Codex, PowerShell and other tools' tabs.
+
 ### Starting somewhere new
 
 The dialog says what will happen before you press Start. In a folder an agent has not
@@ -279,6 +305,11 @@ agent_terminal/              the app
   relaunch.py                the helper that updates the checkout and starts the app again
   detached.py                starting a process that outlives the app
   manager.py                 the tabs, and every change the page can ask for
+  carry_sync.py              the sessions of your other PCs, and taking one up here
+  carry_shelf.py             where each session stands on each PC; carry_rounds.py saves them
+  carry.py                   saving one session and putting it back on another PC
+  carry_work.py              its worktree as a git commit; carry_transcript.py its words
+  carry_store.py             the PC that keeps them, over SFTP
   desktop.py                 what the page asks of the machine outside its tabs
   folders.py                 scoping a tab to any folder
   gitinfo.py                 what a folder is to git, mostly read straight from .git

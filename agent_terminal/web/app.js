@@ -3,7 +3,6 @@ import { reportErrorsTo } from "./errors.js";
 // Second, so a page whose vendored scripts did not run reloads before anything reads them.
 import "./vendor.js";
 import { AppBar } from "./appbar.js";
-import { OtherPcs } from "./carry.js";
 import { confirmAction } from "./confirm.js";
 import { connect } from "./connection.js";
 import { NewTabDialog } from "./dialog.js";
@@ -72,8 +71,6 @@ const actions = {
   toggleGroup: (path) => send({ type: "fold_group", path, folded: !folded.has(path) }),
   closeGroup,
   land: (id) => send({ type: "land", id }),
-  carry: (tab) =>
-    send({ type: tab.carry.state === "ahead" ? "carry_take" : "carry_copy", id: tab.id }),
   review: (pr) => {
     // Out of the terminal underneath, or typing here would reach its agent unseen.
     document.activeElement?.blur();
@@ -121,9 +118,6 @@ const appBar = new AppBar(document.getElementById("app-bar"), {
 
 const productivity = new Productivity();
 const usage = new UsageMeters(document.getElementById("usage"));
-const otherPcs = new OtherPcs(document.getElementById("other-pcs"), {
-  open: ({ session_id, version }) => send({ type: "carry_open", session_id, version }),
-});
 const modelSwitch = new ModelSwitch(document.querySelectorAll(".model-switch"), (on) =>
   send({ type: "model_switch", on }),
 );
@@ -135,7 +129,6 @@ const send = connect(onMessage, () => {
   send({ type: "productivity" });
   send({ type: "usage" });
   send({ type: "model_power" });
-  send({ type: "carry" });
 });
 const terminals = new Terminals(document.getElementById("terminals"), {
   send,
@@ -251,9 +244,6 @@ function onMessage(message) {
     case "usage":
       usage.set(message);
       break;
-    case "carry":
-      otherPcs.set(message);
-      break;
     case "model_power":
       modelSwitch.set(message);
       break;
@@ -277,15 +267,11 @@ window.__agentTerminal = {
 setInterval(() => refreshTimes(groups), TIME_REFRESH_MS);
 
 // Narrows the sidebar on every keystroke; Esc empties the box and goes back to the terminal.
-filterBox.addEventListener("input", () => {
-  render();
-  otherPcs.setFilter(filterBox.value);
-});
+filterBox.addEventListener("input", () => render());
 filterBox.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   event.preventDefault();
   filterBox.value = "";
-  otherPcs.setFilter("");
   render();
   terminals.focusActive();
 });

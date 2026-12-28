@@ -46,9 +46,6 @@ class Tab:
     # A local tab's tool, as `Settings.local_client` was when it opened: kept, so a
     # change of setting never resumes a session in a tool that did not write it.
     local_client: str | None = None
-    # This app cut its worktree here, for a session taken up from another PC (`carry.py`),
-    # and locked it until the tab closes.
-    carried: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

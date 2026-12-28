@@ -465,7 +465,6 @@ class App:
         self.gh_repos = base / "fake-gh-repos.json"
         self.usage_reply = base / "usage-reply.json"
         self.devkit = base / "devkit"
-        self.sync = base / "sync"
         self.port = free_port()
         # Never this PC's own model router; a test wanting one gives a `FakeRouter`'s.
         self.router_url = f"http://127.0.0.1:{free_port()}"
@@ -481,8 +480,6 @@ class App:
         env["AGENT_TERMINAL_DEBUG_PORT"] = str(self.port)
         env["AGENT_TERMINAL_DATA_DIR"] = str(self.base / "data")
         env["AGENT_TERMINAL_PROJECTS_ROOT"] = str(self.projects)
-        # Never the PC that keeps this user's sessions.
-        env["AGENT_TERMINAL_SYNC_HOST"] = str(self.sync)
         env["FAKE_AGENT_LOG"] = str(self.agent_log)
         env["FAKE_AGENT_PYTHON"] = sys.executable
         if not self.real_agents:

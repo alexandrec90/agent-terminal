@@ -130,14 +130,6 @@ class Sleeper:
             if self._ending.get(tab.id) is ending:
                 del self._ending[tab.id]
 
-    async def restart(self, live: LiveTab) -> None:
-        """End a tab's process, if it has one, and resume its session in a new one."""
-        if not live.tab.asleep:
-            await self.sleep(live)
-        fresh = self._runner.live.get(live.tab.id)
-        if fresh is not None:
-            self.wake(fresh)
-
     def wake_active(self) -> None:
         """Resume the tab on screen, if it is asleep. Returns at once."""
         live = self._runner.live.get(self._links.active_id() or "")

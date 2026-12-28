@@ -331,18 +331,6 @@ def test_a_bug_in_a_check_is_raised_not_hidden(tmp_path, monkeypatch):
     run(tmp_path, body)
 
 
-def test_a_restart_ends_the_process_and_wakes_the_session(tmp_path, monkeypatch):
-    async def body(rig: Rig) -> None:
-        woken: list[str] = []
-        monkeypatch.setattr(rig.sleeper, "wake", lambda live: woken.append(live.tab.id))
-        await rig.sleeper.restart(rig.add("up"))
-        assert rig.runner.live["up"].tab.asleep
-        await rig.sleeper.restart(rig.runner.live["up"])
-        assert woken == ["up", "up"], "one already asleep is only woken"
-
-    run(tmp_path, body)
-
-
 @pytest.mark.parametrize("after", [0, -1])
 def test_it_can_be_turned_off(tmp_path, after):
     async def body(rig: Rig) -> None:

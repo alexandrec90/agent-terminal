@@ -36,7 +36,6 @@ from agent_terminal.runner import (
     note_dismissed_prompt,
     note_screen,
     note_untyped_turn,
-    nothing_first,
     reported_state,
     restore_state,
     state_of,
@@ -1027,28 +1026,6 @@ def test_a_local_tab_starts_once_its_models_answer(tmp_path):
         assert live.backend == "main"
         assert rig.outputs[0] == ("t", "Local models: 'chat' is answered by main.\r\n")
         assert "'claude' '--settings'" in command_of(spawned[0])
-
-    run(tmp_path, body)
-
-
-def test_a_start_takes_up_what_another_pc_did_first(tmp_path):
-    async def body(rig: Rig) -> None:
-        order: list[str] = []
-
-        async def before_start(tab: Tab) -> None:
-            await nothing_first(tab)
-            order.append(f"taken up {tab.id}")
-
-        def spawn(*_: Any) -> PtyProcess:
-            order.append("started")
-            return rig.process
-
-        rig.runner._events = replace(rig.runner._events, before_start=before_start)
-        rig.runner._sessions = LocalSessions(spawn)
-        tab = make_tab(tmp_path)
-        rig.runner.add(tab)
-        await rig.runner.start(tab, (24, 80))
-        assert order == ["taken up t", "started"]
 
     run(tmp_path, body)
 

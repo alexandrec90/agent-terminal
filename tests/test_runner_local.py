@@ -63,10 +63,6 @@ def test_only_the_worktrees_this_app_cut_are_unlocked(tmp_path):
         live_tab(repo).tab,
         live_tab(repo, cwd=str(tmp_path / "gone")).tab,
     ]
-    # A session taken up from another PC had its worktree cut by this app, though Claude's.
-    carried = tmp_path / "carried"
-    git(repo, "worktree", "add", "--lock", str(carried))
-    others.append(live_tab(repo, "claude", cwd=str(carried), carried=True).tab)
     release_worktrees([*others, live.tab])
     listed = gitinfo.run_git(repo, "worktree", "list", "--porcelain").split("\n\n")
     assert [entry.split("\n")[0] for entry in listed if "\nlocked" in entry] == [

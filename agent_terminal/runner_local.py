@@ -86,8 +86,7 @@ def release_worktrees(closed: list[Tab]) -> None:
     """Unlock the worktrees this app cut for tabs now closed, so they can be reaped once
     their work is merged. Blocking: git. One already removed or unlocked is only logged."""
     for tab in closed:
-        cut_here = tab.carried or (tab.agent == agents.LOCAL and not agents.speaks_claude(tab))
-        if not cut_here or not (tab.worktree and tab.cwd):
+        if tab.agent != agents.LOCAL or agents.speaks_claude(tab) or not (tab.worktree and tab.cwd):
             continue
         project = Path(tab.project_path)
         try:

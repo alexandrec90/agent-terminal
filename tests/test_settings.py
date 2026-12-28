@@ -76,6 +76,12 @@ def test_devkit_is_beside_the_projects_unless_said_otherwise(tmp_path):
     assert Settings(devkit_dir=tmp_path / "other").devkit_root == tmp_path / "other"
 
 
+def test_offline_ai_is_beside_the_projects_unless_said_otherwise(monkeypatch, tmp_path):
+    monkeypatch.delenv("AGENT_TERMINAL_OFFLINE_AI_DIR", raising=False)
+    assert Settings(projects_root=tmp_path).offline_ai_root == tmp_path / "offline-ai"
+    assert Settings(offline_ai_dir=tmp_path / "other").offline_ai_root == tmp_path / "other"
+
+
 def test_files_live_in_the_data_dir(tmp_path):
     settings = Settings(data_dir=tmp_path)
     assert settings.state_file.parent == tmp_path

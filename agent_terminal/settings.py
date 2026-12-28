@@ -84,8 +84,11 @@ class Settings(BaseSettings):
     # devkit's checkout, whose `logs/` hold its local test tiers' results. Beside the
     # projects unless said otherwise.
     devkit_dir: Path | None = None
-    # The Python that runs devkit's scripts, such as `new-project.py`: the one on PATH,
-    # as devkit's own tasks use, never this app's virtualenv.
+    # offline-ai's checkout, whose `serve.py` turns the local model on and off
+    # (`model_power.py`). Beside the projects unless said otherwise.
+    offline_ai_dir: Path | None = None
+    # The Python that runs devkit's and offline-ai's scripts, such as `new-project.py`: the
+    # one on PATH, as devkit's own tasks use, never this app's virtualenv.
     python_command: str = "python"
     # GitHub moves slowly here: the fix pass runs every half hour. A poll of `gh` per
     # repository a minute is 700-odd requests an hour across a dozen, of 5000 allowed.
@@ -117,6 +120,10 @@ class Settings(BaseSettings):
     @property
     def devkit_root(self) -> Path:
         return self.devkit_dir or self.projects_root / "devkit"
+
+    @property
+    def offline_ai_root(self) -> Path:
+        return self.offline_ai_dir or self.projects_root / "offline-ai"
 
     @property
     def state_file(self) -> Path:

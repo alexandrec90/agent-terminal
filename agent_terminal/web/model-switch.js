@@ -1,11 +1,12 @@
-// This PC's own model, and the button that turns it on or off: in the sidebar, where a
-// model left on is seen, and in the new-session dialog, where one that is off is missed.
-// Hidden on a PC that runs none.
+// The user's own model, the PC it is on, and the button that turns it on or off: in the
+// sidebar, where a model left on is seen, and in the new-session dialog, where one that is
+// off is missed. Hidden when the router lists none that can be switched.
 
 const STATES = {
-  off: "Local model: off",
-  starting: "Local model: loading, which takes a few minutes…",
-  on: "Local model: on",
+  off: "off",
+  starting: "loading, which takes a few minutes…",
+  on: "on",
+  unreachable: "that PC cannot be reached. It may be off, asleep or not on Tailscale",
 };
 
 function span(text) {
@@ -21,26 +22,30 @@ export class ModelSwitch {
     this.turn = turn;
   }
 
-  set({ available, state, busy, error }) {
+  set(message) {
     for (const root of this.roots) {
-      root.hidden = !available;
-      root.dataset.state = state;
-      root.replaceChildren(...this.parts(state, busy, error));
+      root.hidden = !message.available;
+      root.dataset.state = message.state;
+      root.replaceChildren(...this.parts(message));
     }
   }
 
-  parts(state, busy, error) {
-    if (busy) return [span("Local model: waiting for Windows' permission…")];
-    const text = error ? `${STATES[state]}. ${error}` : STATES[state];
+  // `busy` is what the model is being turned, "on" or "off", or empty.
+  parts({ pc, state, busy, error }) {
+    const name = `Local model on ${pc}`;
+    if (busy) return [span(`${name}: turning ${busy}…`)];
+    const text = span(`${name}: ${STATES[state]}${error ? `. ${error}` : ""}`);
+    // Switching it goes through that PC.
+    if (state === "unreachable") return [text];
+    const off = state === "off";
     const button = document.createElement("button");
     button.type = "button";
     button.className = "app-action";
-    button.textContent = state === "off" ? "Turn on" : "Turn off";
-    button.title =
-      state === "off"
-        ? "Loads the model into this PC's memory. Windows asks for permission."
-        : "Frees the memory the model holds. Windows asks for permission.";
-    button.addEventListener("click", () => this.turn(state === "off"));
-    return [span(text), button];
+    button.textContent = off ? "Turn on" : "Turn off";
+    button.title = off
+      ? `Loads the model into ${pc}'s memory.`
+      : `Frees the memory the model holds on ${pc}.`;
+    button.addEventListener("click", () => this.turn(off));
+    return [text, button];
   }
 }

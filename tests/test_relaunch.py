@@ -12,6 +12,8 @@ from agent_terminal import relaunch as module
 from agent_terminal.instance import acquire_instance_lock
 from agent_terminal.relaunch import (
     APP_EXE,
+    ASKED,
+    CANNOT_TELL,
     ENDED,
     HELD,
     MACHINE_ENVIRONMENT,
@@ -26,6 +28,7 @@ from agent_terminal.relaunch import (
     head_commit,
     in_use,
     launch_relaunch,
+    log_closed_app,
     log_files,
     main,
     parse_args,
@@ -261,9 +264,12 @@ def test_what_an_update_did_to_the_files_is_logged(tmp_path, monkeypatch, caplog
     [
         (100, 200, True, True),
         (100, 200, False, False),
-        (None, 200, True, False),
+        (None, 200, False, False),
         (300, 200, True, False),  # a later process that was given the app's number
-        (100, None, True, False),
+        # Not being told is not being told it ended.
+        (100, 200, None, None),
+        (None, 200, True, None),
+        (100, None, True, None),
     ],
 )
 def test_whether_the_closed_app_runs_on(
@@ -273,6 +279,13 @@ def test_whether_the_closed_app_runs_on(
     monkeypatch.setattr(module, "process_created", started.get)
     monkeypatch.setattr(module, "runs_on", lambda _pid, _seconds: still_there)
     assert app_runs_on(7) is expected
+
+
+def test_an_app_windows_will_not_speak_of_is_not_logged_as_ended(monkeypatch, caplog):
+    caplog.set_level("INFO")
+    monkeypatch.setattr(module, "runs_on", lambda _pid, _seconds: None)
+    log_closed_app(7)
+    assert caplog.messages == [CANNOT_TELL]
 
 
 @pytest.mark.ci_e2e
@@ -335,6 +348,22 @@ def test_relaunch_runs_the_package():
     assert relaunch_argv("py") == ["py", "-m", "agent_terminal"]
 
 
+@pytest.mark.parametrize(("update", "said"), [(True, [ASKED]), (False, [])])
+def test_the_press_of_update_is_logged_before_the_helper_starts(
+    tmp_path, monkeypatch, caplog, update, said
+):
+    """A helper that dies at once logs nothing: the press alone says it was asked."""
+    caplog.set_level("INFO")
+
+    def refuse(_argv: list[str], _cwd: Path) -> int:
+        raise OSError("no helper")
+
+    monkeypatch.setattr(module, "spawn_detached", refuse)
+    with pytest.raises(OSError, match="no helper"):
+        launch_relaunch(Settings(data_dir=tmp_path), tmp_path, update=update)
+    assert caplog.messages == said
+
+
 def test_launch_relaunch_starts_this_module(tmp_path, monkeypatch):
     started: list[list[str]] = []
     monkeypatch.setattr(module, "spawn_detached", lambda argv, _cwd: started.append(argv) or 3)
@@ -358,12 +387,14 @@ def test_parse_args(tmp_path):
     assert args.app_pid is None, "an app from before the argument sends none"
 
 
-@pytest.mark.parametrize(("runs_on", "said"), [(True, RUNS_ON), (False, ENDED)])
+@pytest.mark.parametrize(
+    ("runs_on", "said"), [(True, RUNS_ON), (False, ENDED), (None, CANNOT_TELL)]
+)
 def test_main_says_what_became_of_the_closed_app(tmp_path, monkeypatch, caplog, runs_on, said):
     caplog.set_level("INFO")
     monkeypatch.setenv("AGENT_TERMINAL_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(module, "spawn_detached", lambda *_: 1)
-    monkeypatch.setattr(module, "app_runs_on", lambda pid: runs_on and pid == 7)
+    monkeypatch.setattr(module, "app_runs_on", {7: runs_on}.__getitem__)
     monkeypatch.setattr(module, "apply_update", lambda *_: UpdateResult(True, "sync"))
     monkeypatch.setattr(module, "in_use", lambda _exe: False)
     monkeypatch.setattr(module, "head_commit", lambda _checkout: "bbb")

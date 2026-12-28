@@ -12,7 +12,10 @@ TICKS_PER_SECOND = 10_000_000
 SNAP_PROCESSES = 0x2
 QUERY_LIMITED = 0x1000
 SYNCHRONIZE = 0x100000
+WAIT_ENDED = 0
 WAIT_TIMEOUT = 0x102
+# ERROR_INVALID_PARAMETER: what `OpenProcess` says of a number no process has.
+NO_SUCH_PROCESS = 87
 
 Created = Callable[[int], int | None]
 
@@ -84,23 +87,25 @@ def process_created(pid: int) -> int | None:
     return created.value if read else None
 
 
-def runs_on(pid: int, seconds: float) -> bool:
+def runs_on(pid: int, seconds: float) -> bool | None:
     """Whether a process is still running once `seconds` have passed. Returns as soon as it
-    ends. One that has ended counts as such even while something holds a handle to it."""
+    ends. One that has ended counts as such even while something holds a handle to it. None
+    when Windows would not say, which is not the same as ended."""
     if sys.platform != "win32":
-        return False
-    kernel32 = ctypes.WinDLL("kernel32")
+        return None
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.OpenProcess.restype = ctypes.c_void_p
     kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
     kernel32.WaitForSingleObject.restype = ctypes.c_uint32
     kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
     handle = kernel32.OpenProcess(SYNCHRONIZE, 0, pid)
     if not handle:
-        return False
+        return False if ctypes.get_last_error() == NO_SUCH_PROCESS else None
     try:
-        return kernel32.WaitForSingleObject(handle, int(seconds * 1000)) == WAIT_TIMEOUT
+        waited = kernel32.WaitForSingleObject(handle, int(seconds * 1000))
     finally:
         kernel32.CloseHandle(handle)
+    return {WAIT_ENDED: False, WAIT_TIMEOUT: True}.get(waited)
 
 
 def started_later(

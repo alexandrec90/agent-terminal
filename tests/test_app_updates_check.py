@@ -30,8 +30,8 @@ def line(message: str, day: str = "2026-12-24") -> str:
 
 def updates(*lines: str) -> tuple[int, int, int]:
     """`(worked, failed, blocked by a file in use)`."""
-    ended, *found = (int(row.split(" = ")[1]) for row in check.report(lines, NOW))
-    worked, _replaced_app, failed, blocked, _looked, _ran_on = found
+    rows = check.report(lines, NOW)[:5]
+    ended, worked, _replaced_app, failed, blocked = (int(row.split(" = ")[1]) for row in rows)
     assert ended == worked + failed
     return worked, failed, blocked
 
@@ -60,10 +60,44 @@ def test_one_that_failed_after_replacing_files_is_no_case():
     assert replaced_app(begun, said, *update_that_replaced()) == 0
 
 
-def closed_app(*lines: str) -> tuple[int, int]:
-    """`(updates that looked for it, updates where it ran on)`."""
-    tally = check.updates(lines, NOW - check.WINDOW, NOW)
-    return tally.looked, tally.ran_on
+def closed_app(*lines: str) -> tuple[int, int, int]:
+    """`(updates that found out, updates where it ran on, updates with no answer)`."""
+    closed = check.updates(lines, NOW - check.WINDOW, NOW).closed
+    return closed.looked, closed.ran_on, closed.unanswered
+
+
+def pressed(seconds_before: float) -> str:
+    """The press of Update, that long before every other `line`."""
+    at = dt.datetime(2026, 12, 24, 4, 7, 27, 332000) - dt.timedelta(seconds=seconds_before)
+    return f"{at:%Y-%m-%d %H:%M:%S},{at.microsecond // 1000:03} INFO a.relaunch: {relaunch.ASKED}\n"
+
+
+def test_an_app_that_ended_soon_after_the_press_did_not_run_on():
+    begun, done = update_that_replaced()
+    assert closed_app(pressed(2.6), begun, line(relaunch.ENDED), done) == (1, 0, 0)
+
+
+def test_an_app_that_took_twenty_seconds_to_end_ran_on():
+    """The owner's case. The helper waited it out, and logged only that it had ended."""
+    begun, done = update_that_replaced()
+    said = (pressed(20), begun, line(relaunch.ENDED), done)
+    assert closed_app(*said) == (1, 1, 0)
+    assert check.report(said, NOW)[-1] == "longest_a_closed_app_ran_on_s = 20"
+
+
+def test_an_app_the_helper_gave_up_on_ran_on():
+    stayed = line("the app did not exit in 60s; not starting another")
+    assert closed_app(pressed(60), stayed) == (1, 1, 0)
+
+
+def test_a_press_nobody_answered_is_not_hidden_by_one_that_went_well():
+    begun, done = update_that_replaced()
+    well = (pressed(1), begun, line(relaunch.ENDED), done)
+    assert closed_app(pressed(1), begun, line(relaunch.CANNOT_TELL), done, *well) == (1, 0, 1)
+    assert closed_app(pressed(1), begun, done, *well) == (1, 0, 1)
+    assert closed_app(pressed(1), *well) == (1, 0, 1), "a helper that never spoke"
+    assert closed_app(*well, pressed(1)) == (1, 0, 1)
+    assert closed_app(pressed(1).replace("04:07", "11:59")) == (0, 0, 0), "still under way"
 
 
 def test_an_exe_in_use_shows_on_an_update_with_nothing_to_replace():
@@ -77,10 +111,9 @@ def test_a_closed_app_still_running_shows_whatever_the_window_ran_from():
     whose closed app ran on read as fine."""
     for begun, *rest in (update_that_replaced(), update_that_replaced("agent-terminal")):
         assert updates(begun, line(relaunch.RUNS_ON), *rest) == (1, 0, 1)
-        assert closed_app(begun, line(relaunch.RUNS_ON), *rest) == (1, 1)
+        assert closed_app(pressed(1), begun, line(relaunch.RUNS_ON), *rest) == (1, 1, 0)
         assert updates(begun, line(relaunch.ENDED), *rest) == (1, 0, 0)
-        assert closed_app(begun, line(relaunch.ENDED), *rest) == (1, 0)
-        assert closed_app(begun, *rest) == (0, 0), "a helper that did not look"
+        assert closed_app(begun, line(relaunch.ENDED), *rest) == (0, 0, 0), "an older app"
 
 
 def test_an_update_is_blocked_once_however_many_lines_say_so():
@@ -131,6 +164,8 @@ def test_old_updates_are_passed_over():
 
 def test_the_check_reads_the_words_the_helper_logs(tmp_path, monkeypatch, caplog):
     assert relaunch.UPDATING == check.STARTED
+    for word in ("ASKED", "ENDED", "RUNS_ON", "CANNOT_TELL"):
+        assert getattr(relaunch, word) == getattr(check, word)
     monkeypatch.setattr(relaunch, "wait_for_exit", lambda _lock: False)
     monkeypatch.setenv("AGENT_TERMINAL_DATA_DIR", str(tmp_path))
     assert relaunch.main(["--checkout", str(tmp_path)]) == 1
@@ -149,4 +184,6 @@ def test_main_reads_the_log(tmp_path, capsys):
         "updates_blocked_by_a_file_in_use = 0",
         "updates_that_looked_for_the_closed_app = 0",
         "updates_where_the_closed_app_ran_on = 0",
+        "updates_with_no_word_of_the_closed_app = 0",
+        "longest_a_closed_app_ran_on_s = 0",
     ]

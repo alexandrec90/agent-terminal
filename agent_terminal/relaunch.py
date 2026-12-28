@@ -45,10 +45,13 @@ USER_ENVIRONMENT = "Environment"
 # How long the closed app's process may take to go once its instance lock is free. Ending is
 # what frees the lock, so this is only for Windows to finish.
 END_GRACE_SECONDS = 2.0
-# The next five are read by `checks/app_updates.py`.
+# The next seven are read by `checks/app_updates.py`. The first is the app's own, logged as
+# Update is pressed: the time from it to the third is how long the closed app ran on.
+ASKED = "update asked for; closing"
 UPDATING = "the app has exited; updating"
 ENDED = "the closed app has ended"
 RUNS_ON = "the closed app is still running"
+CANNOT_TELL = "Windows would not say whether the closed app has ended"
 REPLACED = "uv sync replaced: %s"
 HELD = "%s is still in use though the app has closed"
 APP_EXE = "agent-terminal.exe"
@@ -91,15 +94,29 @@ def wait_for_exit(
     return False
 
 
-def app_runs_on(pid: int) -> bool:
+def app_runs_on(pid: int) -> bool | None:
     """Whether the closed app's process is still there, though its lock is free: it could
     then hold any file an update replaces. `in_use` cannot tell, as a window an update
-    opened runs from Python and not from `APP_EXE`."""
+    opened runs from Python and not from `APP_EXE`. None when Windows would not say."""
+    still_there = runs_on(pid, END_GRACE_SECONDS)
+    if not still_there:
+        return still_there
     started, own = process_created(pid), process_created(os.getpid())
-    if started is None or own is None or started > own:
-        # Gone. A process younger than this one only has the app's old number.
-        return False
-    return runs_on(pid, END_GRACE_SECONDS)
+    if started is None or own is None:
+        return None
+    # A process younger than this one only has the app's old number.
+    return started <= own
+
+
+def log_closed_app(pid: int) -> None:
+    """Log what became of the closed app's process."""
+    running = app_runs_on(pid)
+    if running is None:
+        log.warning(CANNOT_TELL)
+    elif running:
+        log.warning(RUNS_ON)
+    else:
+        log.info(ENDED)
 
 
 def registry_path(winreg: Any) -> str | None:
@@ -234,6 +251,7 @@ def launch_relaunch(settings: Settings, checkout: Path, update: bool) -> int:
     argv += ["--app-pid", str(os.getpid())]
     if update:
         argv.append("--update")
+        log.info(ASKED)
     return spawn_detached(argv, checkout)
 
 
@@ -265,10 +283,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.update:
         log.info(UPDATING)
         if args.app_pid is not None:
-            if app_runs_on(args.app_pid):
-                log.warning(RUNS_ON)
-            else:
-                log.info(ENDED)
+            log_closed_app(args.app_pid)
         before = head_commit(args.checkout)
         result = apply_update(args.checkout, settings.update_branch, settings.update_log_file)
         log_files(result, Path(sys.executable).with_name(APP_EXE))

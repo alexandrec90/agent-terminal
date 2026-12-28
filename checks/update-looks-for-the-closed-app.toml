@@ -2,13 +2,17 @@
 #
 # Beside `update-replaces-the-app.toml`, which waits for an update that replaces the app's
 # own exe, about once a month. This one is about every press of Update.
+#
+# The app logs the press, and the restart helper logs what Windows says of the closed app's
+# process, so the time between is how long the app ran on. Until 2026-12-28 only the answer
+# was logged, after a silent wait of up to 60 s: an app that ran on for 20 s read as ended.
 
 request = "#205: A closed app that keeps running is therefore red on any press of Update, not only on the rare one that replaces the exe."
 symptom = "QA of #205 (2026-12-27): a closed app ran on for 20 s after Update. In a window that an earlier update had opened, which runs as `python -m agent_terminal` and not from `agent-terminal.exe`, the update logged nothing of it and counted as one that worked."
 asked = "2026-12-27"
 on = "DESKTOP-ML5F3PJ"
-# An update whose helper asked Windows whether the closed app's process had ended, and logged
-# the answer, either way. One by an older helper, or that logged no answer, is no case.
+# An update whose press was logged and whose helper found out what became of the closed app.
+# A press in a window from before the app logged it is no case.
 case = "updates_that_looked_for_the_closed_app"
 
 run = [
@@ -18,5 +22,16 @@ run = [
 [measure.updates_that_looked_for_the_closed_app]
 min = 1
 
+# Ended later than 5 s after the press, still running once its lock was free, or not gone
+# in the 60 s the helper waits. `longest_a_closed_app_ran_on_s` in the output has the time.
 [measure.updates_where_the_closed_app_ran_on]
+max = 0
+
+# Every press must be answered: a helper that died, or that Windows would not tell, does not
+# hide behind another update that went well.
+[measure.updates_with_no_word_of_the_closed_app]
+max = 0
+
+# Nor may any other process of the app's still run from `agent-terminal.exe`.
+[measure.updates_blocked_by_a_file_in_use]
 max = 0

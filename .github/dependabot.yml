@@ -32,6 +32,21 @@ updates:
           - "minor"
           - "patch"
 
+  # The libraries copied into `agent_terminal/web/vendor/`. A bump here moves the lock and
+  # not the copies, so `tests/test_vendor_web.py` holds it red until
+  # `python scripts/vendor_web.py` has run on its branch.
+  - package-ecosystem: npm
+    directory: /web-libraries
+    schedule:
+      interval: weekly
+    assignees:
+      - alexandrec90
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
   # The hooks `.pre-commit-config.yaml` pins. devkit's own rev is not Dependabot's: the
   # adoption moves it together with the vendored files and the gate's `ref`.
   - package-ecosystem: pre-commit

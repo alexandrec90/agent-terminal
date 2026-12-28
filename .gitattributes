@@ -6,6 +6,9 @@
 # on files nobody touched.
 * text=auto eol=lf
 
+# Copied from npm packages and compared to them byte for byte (`scripts/vendor_web.py`).
+agent_terminal/web/vendor/* -text
+
 # Binaries git must never translate.
 *.png binary
 *.jpg binary

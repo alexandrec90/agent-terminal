@@ -244,6 +244,11 @@ python scripts/e2e.py --ci      # the real window, driven over DevTools (needs W
 `tests/e2e/fake_gh.py` in place of `gh`, so no test can touch a real PR. The suite proper
 fakes the pseudo-console, because CI is Linux.
 
+xterm.js and its addons are committed in `agent_terminal/web/vendor/`, so neither running
+nor updating the app needs npm. Dependabot moves their versions in `web-libraries/`, and
+`python scripts/vendor_web.py` (this one needs npm) copies the locked versions in. The
+gate stays red on a bump until that has run on its branch.
+
 ## Layout
 
 ```text
@@ -279,6 +284,7 @@ agent_terminal/              the app
   server.py                  the loopback server the window's page talks to
   store.py                   the session file
   web/                       the page; web/vendor/ is xterm.js
+web-libraries/               the versions of what web/vendor/ holds
 tests/                       tests; tests/e2e/ is the window, in the ci_e2e tier
 scripts/                     project scripts (Python, each with tests)
 scripts/hooks/               vendored agent harness — edit upstream in devkit

@@ -69,12 +69,18 @@ repos:
       # `stages: [pre-commit]` on three of them: their upstream manifest names every
       # stage, which overrides `default_stages` above, and a fixer over the whole tree
       # at push time rewrites files during a push.
+      #
+      # The page's libraries are left out of all three: `tests/test_vendor_web.py` holds
+      # each copy to the bytes its package ships, some with no newline at the end.
       - id: trailing-whitespace
         stages: [pre-commit]
+        exclude: ^agent_terminal/web/vendor/
       - id: end-of-file-fixer
         stages: [pre-commit]
+        exclude: ^agent_terminal/web/vendor/
       - id: mixed-line-ending
         args: [--fix=lf] # matches .gitattributes' `eol=lf`
+        exclude: ^agent_terminal/web/vendor/
       - id: check-merge-conflict
       - id: check-yaml
       - id: check-toml
@@ -106,5 +112,6 @@ repos:
           (?x)^(
             uv\.lock|            # generated hashes, indistinguishable from secrets
             \.env\.example|      # placeholder values, by definition not real
+            web-libraries/(package-lock|copied)\.json|  # npm integrity and SHA-256 hashes
             DEVKIT_FILES\.json   # vendoring receipt: path -> SHA-256, all of it hex
           )$

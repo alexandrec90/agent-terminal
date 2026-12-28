@@ -10,7 +10,6 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from agent_terminal import agents, attention, folders, gitinfo, local_sessions
-from agent_terminal.carry_sync import CarryLinks, CarrySync
 from agent_terminal.desktop import Desktop, DesktopRequests, Emit, Handler
 from agent_terminal.errors import page_error_text
 from agent_terminal.groups import Groups, open_folders, successor
@@ -60,11 +59,8 @@ def first_active(tabs: list[Tab], saved: str | None) -> str | None:
     return tabs[0].id if tabs else None
 
 
-def tab_state(
-    tab: Tab, live: LiveTab, settings: Settings, board: PrBoard, carry: CarrySync
-) -> dict[str, Any]:
-    """One tab as the page draws it: its record, its process's state, its PR's, and where
-    else its session went on."""
+def tab_state(tab: Tab, live: LiveTab, settings: Settings, board: PrBoard) -> dict[str, Any]:
+    """One tab as the page draws it: its record, its process's state and its PR's."""
     return {
         **tab.to_dict(),
         "status": live.status,
@@ -73,22 +69,7 @@ def tab_state(
         "backend": live.backend,
         "resumes_after_limit": settings.resume_after_limit,
         **board.tab_fields(tab),
-        **carry.tab_fields(tab),
     }
-
-
-def carry_links(manager: TabManager, emit: Emit) -> CarryLinks:
-    """How the sessions of the user's other PCs reach the tabs."""
-    return CarryLinks(
-        tabs=lambda: manager._tabs,
-        live=lambda: manager.runner.live,
-        active_id=lambda: manager._active_id,
-        redraw=manager._emit_state,
-        saved=manager._on_changed,
-        emit=emit,
-        open=manager._open_or_show,
-        restart=manager.sleeper.restart,
-    )
 
 
 class TabManager:
@@ -122,7 +103,6 @@ class TabManager:
             self._on_changed,
             self._on_clean_exit,
             lambda tab_id: emit({"type": "reset", "id": tab_id}),
-            lambda tab: self.carry.before_start(tab),
         )
         self.runner = TabRunner(settings, loop, self.sessions, events)
         self._terminal = TerminalRequests(self.runner, self._desktop, loop, emit, self._tab)
@@ -133,7 +113,6 @@ class TabManager:
         self.limits = LimitWatcher(
             settings, loop, self.runner, LimitLinks(events.changed, self.sleeper.wake)
         )
-        self.carry = CarrySync(settings, carry_links(self, emit))
         gh = Gh(settings)
         links = BoardLinks(lambda: list(self._tabs), self._emit_state)
         self.board = PrBoard(settings, loop, links, gh)
@@ -163,7 +142,6 @@ class TabManager:
             **self._pr_requests.handlers(),
             **LandRequests(self.board, self.runner, self._tab).handlers(),
             **history.handlers(),
-            **self.carry.handlers(),
             **self._ordering.handlers(),
             **self._projects.handlers(),
             **NewProjectRequests(settings, emit, loop, self._projects.send_projects).handlers(),
@@ -259,7 +237,8 @@ class TabManager:
         await self._open(tab)
 
     async def _close_tabs(self, leaving: list[Tab]) -> None:
-        """Close tabs at once. The active one hands over to the nearest left, the next first."""
+        """Close one tab, or a group's at once. The active tab, if leaving, hands over to
+        the nearest tab left, the next one first."""
         heir = successor(self._tabs, self._active_id, leaving)
         gone = {tab.id for tab in leaving}
         for tab in leaving:
@@ -304,13 +283,16 @@ class TabManager:
 
     def _emit_state(self) -> None:
         live = self.runner.live
-        shown = [tab for tab in self._tabs if tab.id in live]
-        parts = (self._settings, self.board, self.carry)
+        tabs = [
+            tab_state(tab, live[tab.id], self._settings, self.board)
+            for tab in self._tabs
+            if tab.id in live
+        ]
         self._emit(
             {
                 "type": "state",
                 "active_id": self._active_id,
-                "tabs": [tab_state(tab, live[tab.id], *parts) for tab in shown],
+                "tabs": tabs,
                 "group_order": self._ordering.group_order,
                 "prs": self.board.plain_prs(),
                 "sidebar_width": self._sidebar.value,
@@ -379,7 +361,6 @@ class TabManager:
         self.board.stop()
         self.sleeper.stop()
         self.limits.stop()
-        self.carry.stop()
         self._starts.stop()
         await self.runner.find_unfound_sessions()
         self._saver.save_now()

@@ -12,7 +12,6 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -26,11 +25,7 @@ from fake_router import FakeRouter
 
 from agent_terminal import clipboard
 from agent_terminal.attention import NEEDS_INPUT
-from agent_terminal.carry import Carrier, index_text
-from agent_terminal.carry_store import FolderStore
 from agent_terminal.instance import acquire_instance_lock
-from agent_terminal.prompts import claude_transcript_dir
-from agent_terminal.settings import Settings
 from agent_terminal.store import Snapshot, Tab, save_snapshot
 
 pytestmark = pytest.mark.ci_e2e
@@ -144,19 +139,10 @@ def gh_calls(app: App) -> list[str]:
     return app.gh_log.read_text(encoding="utf-8").splitlines() if app.gh_log.exists() else []
 
 
-def scenario(
-    tmp_path: Path,
-    body: Scenario,
-    router: FakeRouter | None = None,
-    before: Callable[[App], None] | None = None,
-) -> None:
-    """Run `body` on a started app. `before` is called once its projects are there."""
-
+def scenario(tmp_path: Path, body: Scenario, router: FakeRouter | None = None) -> None:
     async def run() -> None:
         make_projects(tmp_path)
         app = App(tmp_path)
-        if before is not None:
-            before(app)
         if router is not None:
             app.router_url = router.url
         try:
@@ -1894,64 +1880,6 @@ def test_a_group_heading_counts_its_projects_day(tmp_path):
         assert await window.js(title) == "Today in alpha: 2 prompts and 1 PR"
 
     scenario(tmp_path, body)
-
-
-CARRIED = "11111111-2222-3333-4444-555555555555"
-
-
-def leave_a_session(app: App) -> None:
-    """What another PC leaves of a session in a worktree with an uncommitted file. That PC
-    has the project at this same path, so its worktree is cut here and then removed."""
-    alpha = app.projects / "alpha"
-    tree = alpha / ".claude" / "worktrees" / "calm"
-    git(alpha, "worktree", "add", "-b", "calm", str(tree))
-    (tree / "draft.txt").write_text("draft\n", encoding="utf-8")
-    store = FolderStore(app.sync)
-    with tempfile.TemporaryDirectory() as home:
-        transcript = claude_transcript_dir(Path(home), tree) / f"{CARRIED}.jsonl"
-        transcript.parent.mkdir(parents=True)
-        line = {"type": "user", "sessionId": CARRIED, "message": {"content": "hello"}}
-        transcript.write_text(json.dumps(line) + "\n", encoding="utf-8")
-        tab = Tab(
-            id="there",
-            project="alpha",
-            project_path=str(alpha),
-            agent="claude",
-            created_at=time.time(),
-            worktree=True,
-            session_id=CARRIED,
-            cwd=str(tree),
-            title="From the desk",
-        )
-        known = Carrier(Settings(claude_home=Path(home)), store, "DESKTOP-ML5").save(tab, None)
-        assert known is not None
-        index = Path(home) / "index.json"
-        index.write_text(index_text("DESKTOP-ML5", [known.entry], []), encoding="utf-8")
-        store.put({"machines/DESKTOP-ML5.json": index})
-    git(alpha, "worktree", "remove", "--force", str(tree))
-    git(alpha, "branch", "-D", "calm")
-
-
-def test_another_pcs_session_opens_here_with_its_worktree(tmp_path):
-    async def body(app: App, window: Window) -> None:
-        row = f'#other-pcs [data-session="{CARRIED}"]'
-        await window.wait(f"!!document.querySelector({json.dumps(row)})", "the other PC's tab")
-        said = await window.js(f"document.querySelector({json.dumps(row)}).textContent")
-        assert "From the desk" in said and "alpha · ML5" in said
-        await window.click(row)
-        await window.wait("window.__agentTerminal.tabs().length === 1", "the tab here")
-        [tab] = await window.tabs()
-        # The stand-in asks about a worktree it has not seen: the user's to answer.
-        await window.wait_class(tab["id"], has("attention"), "asking for trust")
-        await window.type_into(tab["id"], "yes\r")
-        await window.wait_class(tab["id"], has("idle"), "ready")
-        [launch] = launches(app)
-        assert CARRIED in launch["argv"]
-        tree = app.projects / "alpha" / ".claude" / "worktrees" / "calm"
-        assert (tree / "draft.txt").read_text(encoding="utf-8") == "draft\n"
-        assert await window.js("document.querySelector('#other-pcs').hidden"), "open here now"
-
-    scenario(tmp_path, body, before=leave_a_session)
 
 
 def test_a_second_launch_hands_over_instead_of_doubling(tmp_path):

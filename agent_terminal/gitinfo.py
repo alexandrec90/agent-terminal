@@ -6,10 +6,8 @@ every few seconds, for every tab, and a process each time would be felt.
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
-from collections.abc import Mapping
 from pathlib import Path
 
 GIT_TIMEOUT_SECONDS = 60
@@ -90,14 +88,8 @@ def current_branch(folder: Path) -> str | None:
     return head.removeprefix(HEAD_BRANCH_PREFIX) if head.startswith(HEAD_BRANCH_PREFIX) else None
 
 
-def run_git(
-    folder: Path,
-    *args: str,
-    env: Mapping[str, str] | None = None,
-    timeout: float = GIT_TIMEOUT_SECONDS,
-) -> str:
-    """Git's standard output. Raises `GitError` with what it said if it fails or cannot run.
-    `env` is added to the app's own environment."""
+def run_git(folder: Path, *args: str) -> str:
+    """Git's standard output. Raises `GitError` with what it said if it fails or cannot run."""
     try:
         done = subprocess.run(  # noqa: S603 - fixed subcommands, no shell
             ["git", *args],  # noqa: S607 - git from PATH, as a shell would find it
@@ -105,10 +97,9 @@ def run_git(
             capture_output=True,
             encoding="utf-8",
             errors="replace",
-            timeout=timeout,
+            timeout=GIT_TIMEOUT_SECONDS,
             creationflags=NO_WINDOW,
             check=False,
-            env={**os.environ, **env} if env else None,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise GitError(f"git {args[0]} could not run: {exc}") from exc

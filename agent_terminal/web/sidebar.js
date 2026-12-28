@@ -402,38 +402,9 @@ export function mainCheckoutChip() {
   return chip;
 }
 
-// The session went on at another of the user's PCs since this one had it. `ahead` is only
-// there, so this tab can take it up; `diverged` is both, so the other opens beside it.
-export function carryFace({ state, machine }) {
-  if (state === "ahead") {
-    return [`continued on ${machine}`, `Click to carry on here with what ${machine} saved`];
-  }
-  return [
-    `also changed on ${machine}`,
-    `This session went on here and on ${machine}. Click to open that one as a tab of its own`,
-  ];
-}
-
-function carryChip(tab, actions) {
-  const chip = document.createElement("button");
-  chip.type = "button";
-  chip.className = `tab-chip carry ${tab.carry.state}`;
-  const [text, hint] = carryFace(tab.carry);
-  chip.append(icon("terminal"), text);
-  chip.title = tab.status === "working" ? "Its agent is working here: wait for its turn" : hint;
-  chip.disabled = tab.carry.state === "ahead" && tab.status === "working";
-  chip.addEventListener("click", (event) => {
-    event.stopPropagation();
-    chip.disabled = true;
-    actions.carry(tab);
-  });
-  return chip;
-}
-
 // The PR or what stands in for it, then what can be done and what has been.
 function tabChips(tab, actions) {
   const chips = [];
-  if (tab.carry) chips.push(carryChip(tab, actions));
   if (tab.in_main_checkout) chips.push(mainCheckoutChip());
   if (tab.pr) chips.push(prChip(tab.pr, actions));
   else if (tab.ship) chips.push(shipChip(tab.ship));

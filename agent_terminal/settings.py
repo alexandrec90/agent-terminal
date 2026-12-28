@@ -112,11 +112,6 @@ class Settings(BaseSettings):
     update_branch: str = "main"
     # How often to ask `origin` whether there is an update. A fetch each time.
     update_check_seconds: float = 1800.0
-    # Where this PC's sessions are left for the user's others (`carry_store.py`): the SSH
-    # name of one that is always on, or a folder. Empty, `sync-host.txt` in the data
-    # directory names it, which an app started from anywhere reads; without either,
-    # nothing leaves this PC.
-    sync_host: str = ""
     # WebView2's DevTools port, which the e2e driver attaches to. Handed to pywebview
     # rather than left to `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, which the hosted
     # Windows runner's WebView2 never opened a port for. None opens none.
@@ -133,21 +128,6 @@ class Settings(BaseSettings):
     @property
     def state_file(self) -> Path:
         return self.data_dir / "state.json"
-
-    @property
-    def sync_store(self) -> str:
-        """Where sessions are left for the user's other PCs, or "" for nowhere."""
-        if self.sync_host:
-            return self.sync_host
-        try:
-            return (self.data_dir / "sync-host.txt").read_text(encoding="utf-8-sig").strip()
-        except OSError:
-            return ""
-
-    @property
-    def carry_file(self) -> Path:
-        """What this PC last saved or took of each session (`carry_sync.py`)."""
-        return self.data_dir / "carry.json"
 
     @property
     def local_sessions_file(self) -> Path:

@@ -10,6 +10,7 @@ import datetime as dt
 import re
 import sys
 from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 
 WINDOW = dt.timedelta(days=14)
@@ -19,10 +20,14 @@ LINE = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ \w+ [\w.]+: (.*)")
 STARTED = "the app has exited; updating"
 DONE = "update done: "
 FAILED = "update failed: "
+# Which installed packages `uv sync` replaced. Most updates replace none.
+REPLACED = "uv sync replaced: "
+# The package whose files include `agent-terminal.exe`, the file that was in use.
+APP = "agent-terminal"
+# The closed app still running, in an update that had nothing to replace.
+HELD = " is still in use though the app has closed"
 # How Windows refuses to replace a file some process still has open: os errors 32 and 5.
 IN_USE = ("being used by another process", "(os error 32)", "Access is denied", "(os error 5)")
-
-
 # Nothing was updated and no window came back: the closed app was still running. Logged
 # before STARTED, and only by a helper that waits, so by none older than the fix.
 STAYED = "the app did not exit in "
@@ -30,49 +35,77 @@ STAYED = "the app did not exit in "
 UNENDED = dt.timedelta(hours=1)
 
 
-def updates(lines: Iterable[str], since: dt.datetime, now: dt.datetime) -> tuple[int, int, int]:
-    """`(updates that worked, those that did not, those stopped by a file still in use)`.
-    One did not work whatever stopped it: a refusal, an app that never exited, or a helper
-    that died with no word. What uv said runs over several lines, the ones after the first
-    with no timestamp of their own."""
-    done = failed = blocked = 0
+@dataclass
+class Tally:
+    """The updates counted so far, and the one being read."""
+
+    worked: int = 0
+    # Of those that worked, the ones that replaced `agent-terminal.exe`.
+    replaced_app: int = 0
+    failed: int = 0
+    # Those that met a file in use, or would have had they replaced it.
+    blocked: int = 0
     started: dt.datetime | None = None
-    failing = False
+    replacing_app: bool = False
+    # Reading what uv said of a failure, which runs over several lines.
+    failing: bool = False
+
+    def read(self, message: str, at: dt.datetime) -> None:
+        """One logged message."""
+        self.failing = False
+        if message == STARTED:
+            self.failed += self.started is not None
+            self.started, self.replacing_app = at, False
+        elif message.startswith(STAYED):
+            self.failed += 1
+        elif self.started is None:
+            return
+        elif message.startswith(REPLACED):
+            self.replacing_app = APP in message.removeprefix(REPLACED).split(", ")
+        elif message.endswith(HELD):
+            self.blocked += 1
+        elif message.startswith(DONE):
+            self.worked += 1
+            self.replaced_app += self.replacing_app
+            self.started = None
+        elif message.startswith(FAILED):
+            self.failed += 1
+            self.failing = True
+            self.started = None
+
+    def read_refusal(self, words: str) -> None:
+        """A line of what a failed update said."""
+        if self.failing and any(refusal in words for refusal in IN_USE):
+            self.blocked += 1
+            self.failing = False
+
+
+def updates(lines: Iterable[str], since: dt.datetime, now: dt.datetime) -> Tally:
+    """The updates begun since `since`. One failed whatever stopped it: a refusal, an app
+    that never exited, or a helper that died with no word."""
+    tally = Tally()
     for line in lines:
         match = LINE.match(line)
         if match is None:
-            message = line
-        else:
-            failing = False
-            message = match[2]
-            at = dt.datetime.fromisoformat(match[1])
-            if at < since:
-                continue
-            if message == STARTED:
-                failed += started is not None
-                started = at
-            elif message.startswith(STAYED):
-                failed += 1
-            elif started is not None and message.startswith((DONE, FAILED)):
-                failing = message.startswith(FAILED)
-                failed += failing
-                done += not failing
-                started = None
-        if failing and any(words in message for words in IN_USE):
-            blocked += 1
-            failing = False
-    if started is not None and now - started > UNENDED:
-        failed += 1
-    return done, failed, blocked
+            tally.read_refusal(line)
+            continue
+        at = dt.datetime.fromisoformat(match[1])
+        if at >= since:
+            tally.read(match[2], at)
+            tally.read_refusal(match[2])
+    if tally.started is not None and now - tally.started > UNENDED:
+        tally.failed += 1
+    return tally
 
 
 def report(lines: Iterable[str], now: dt.datetime) -> list[str]:
-    done, failed, blocked = updates(lines, now - WINDOW, now)
+    tally = updates(lines, now - WINDOW, now)
     return [
-        f"updates = {done + failed}",
-        f"updates_that_worked = {done}",
-        f"updates_that_failed = {failed}",
-        f"updates_blocked_by_a_file_in_use = {blocked}",
+        f"updates = {tally.worked + tally.failed}",
+        f"updates_that_worked = {tally.worked}",
+        f"updates_that_replaced_the_app_exe = {tally.replaced_app}",
+        f"updates_that_failed = {tally.failed}",
+        f"updates_blocked_by_a_file_in_use = {tally.blocked}",
     ]
 
 

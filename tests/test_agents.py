@@ -8,6 +8,7 @@ import pytest
 
 from agent_terminal import agents
 from agent_terminal.agents import CLAUDE, CLAUDE_CLIENT, CODEX, LOCAL
+from agent_terminal.attention import SHELL_RETURNED
 from agent_terminal.settings import Settings
 from agent_terminal.store import Tab
 
@@ -569,7 +570,7 @@ class TestShell:
         argv = agents.shell_argv("pwsh", ["claude", "--resume", "x'y"])
         line = base64.b64decode(argv[-1]).decode("utf-16-le")
         assert line.startswith("& 'claude' '--resume' 'x''y';")
-        assert "7501;state=clear" in line
+        assert f"`e]{SHELL_RETURNED}`e\\" in line
 
     def test_agent_env_drops_what_the_parent_set(self):
         env = agents.agent_env({"PATH": "p", "CLAUDECODE": "1", "WT_SESSION": "s"})

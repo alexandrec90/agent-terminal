@@ -12,7 +12,13 @@ import pytest
 
 from agent_terminal import close_guard, gitinfo, local_sessions
 from agent_terminal import manager as module
-from agent_terminal.attention import FINISHED, NEEDS_INPUT, NO_ATTENTION, NO_MODELS
+from agent_terminal.attention import (
+    FINISHED,
+    NEEDS_INPUT,
+    NO_ATTENTION,
+    NO_MODELS,
+    SHELL_RETURNED,
+)
 from agent_terminal.desktop import Desktop, is_web_url
 from agent_terminal.local_models import ModelsHealth
 from agent_terminal.manager import TabManager, switch_view
@@ -1649,6 +1655,19 @@ def distrust(rig: Rig) -> None:
     (rig.settings.codex_home / "config.toml").write_text("")
 
 
+def trust_repo(rig: Rig) -> None:
+    """As Claude records a yes to its trust screen."""
+    entries = {rig.repo.as_posix(): {"hasTrustDialogAccepted": True}}
+    rig.settings.claude_config_file.write_text(json.dumps({"projects": entries}))
+
+
+# What Claude Code 2.1.358 sends as its trust screen closes, whichever the answer, and what
+# the tab's shell sends once Claude has gone. Captured under a PTY: a yes was `CLOSED`,
+# `idle` 0.19 s later and the record 0.23 s after that; a no `CLOSED`, then the shell's.
+CLOSED = f"\x1b]7501;state=clear{ST}"
+SHELL_BACK = f"\x1b]{SHELL_RETURNED}{ST}"
+
+
 async def settle(condition) -> None:
     for _ in range(200):
         if condition():
@@ -1716,7 +1735,8 @@ async def test_accepting_trust_loops_back_to_the_worktree(rig):
     await rig.hello()
     tab = await rig.create(worktree=True)
 
-    await rig.output(tab["id"], status("idle"))
+    trust_repo(rig)
+    await rig.output(tab["id"], CLOSED + status("idle"))
     await settle(lambda: len(rig.processes) == 2)
 
     expected = f"& 'claude' '--session-id' '{tab['session_id']}' '--worktree';"
@@ -1741,7 +1761,8 @@ async def test_the_trust_screen_alone_is_drawn_classic(rig):
     tab = await rig.create(worktree=True)
     assert rig.processes[0].env[CLASSIC] == "1"
 
-    await rig.output(tab["id"], status("idle"))
+    trust_repo(rig)
+    await rig.output(tab["id"], CLOSED + status("idle"))
     await settle(lambda: len(rig.processes) == 2)
     assert CLASSIC not in rig.processes[1].env
 
@@ -1821,10 +1842,74 @@ async def test_accepting_after_the_trust_screen_reported_itself_loops_back(rig):
     await rig.hello()
     tab = await rig.create(worktree=True)
     await rig.output(tab["id"], status(TRUST_SCREEN))
-    await rig.output(tab["id"], status("idle"))
+    trust_repo(rig)
+    await rig.output(tab["id"], CLOSED + status("idle"))
     await settle(lambda: len(rig.processes) == 2)
     assert "'--worktree'" in rig.processes[1].command()
     assert rig.tabs()[0]["awaiting_trust"] is False
+
+
+@run
+async def test_the_trust_screen_closing_is_not_a_no(rig):
+    """The bug: Claude Code 2.1.358 reports `clear` as the screen closes on a yes too. Taken
+    for a no, it left the tab in the main checkout."""
+    rig.make_repository()
+    distrust(rig)
+    await rig.hello()
+    tab = await rig.create(worktree=True)
+    await rig.output(tab["id"], status(TRUST_SCREEN))
+    await rig.output(tab["id"], CLOSED)
+    await asyncio.sleep(0.05)
+    assert rig.tabs()[0]["awaiting_trust"] is True
+    trust_repo(rig)
+    await rig.output(tab["id"], status("idle"))
+    await settle(lambda: len(rig.processes) == 2)
+    assert "'--worktree'" in rig.processes[1].command()
+    output = "".join(m["data"] for m in rig.messages if m["type"] == "output")
+    assert "wasn't trusted" not in output
+
+
+@run
+async def test_the_process_that_asked_lives_until_the_yes_is_saved(rig):
+    """Claude saves a yes after it reports itself up. Ended before that, it never does, and
+    the `claude -w` that follows refuses the folder."""
+    rig.make_repository()
+    distrust(rig)
+    await rig.hello()
+    tab = await rig.create(worktree=True)
+    await rig.output(tab["id"], CLOSED + status("idle"))
+    await asyncio.sleep(0.2)
+    assert rig.killed == []
+    assert len(rig.processes) == 1
+    trust_repo(rig)
+    await settle(lambda: len(rig.processes) == 2)
+    assert rig.killed == [100]
+
+
+@run
+async def test_a_yes_that_is_never_saved_still_starts_the_worktree(rig, monkeypatch):
+    monkeypatch.setattr("agent_terminal.runner.TRUST_SAVED_SECONDS", 0.0)
+    rig.make_repository()
+    distrust(rig)
+    await rig.hello()
+    tab = await rig.create(worktree=True)
+    await rig.output(tab["id"], CLOSED + status("idle"))
+    await settle(lambda: len(rig.processes) == 2)
+    assert "'--worktree'" in rig.processes[1].command()
+
+
+@run
+async def test_a_tab_closed_while_its_yes_is_saved_starts_nothing(rig):
+    rig.make_repository()
+    distrust(rig)
+    await rig.hello()
+    tab = await rig.create(worktree=True)
+    await rig.output(tab["id"], CLOSED + status("idle"))
+    await rig.manager.handle({"type": "close", "id": tab["id"]})
+    trust_repo(rig)
+    await asyncio.sleep(0.2)
+    assert len(rig.processes) == 1
+    assert rig.tabs() == []
 
 
 @run
@@ -1838,7 +1923,8 @@ async def test_answering_the_trust_screen_lowers_the_flag_it_raised(rig):
     await rig.output(tab["id"], status(TRUST_SCREEN))
     await settle(lambda: rig.tabs()[0]["attention"] == "input")
     assert rig.tabs()[0]["attention"] == "input"
-    await rig.output(tab["id"], status("idle"))
+    trust_repo(rig)
+    await rig.output(tab["id"], CLOSED + status("idle"))
     await settle(lambda: len(rig.processes) == 2)
     assert rig.tabs()[0]["attention"] == ""
 
@@ -1862,7 +1948,7 @@ async def test_declining_after_the_trust_screen_reported_itself_stays_put(rig):
     await rig.hello()
     tab = await rig.create(worktree=True)
     await rig.output(tab["id"], status(TRUST_SCREEN))
-    await rig.output(tab["id"], status("clear"))
+    await rig.output(tab["id"], CLOSED + SHELL_BACK)
     await asyncio.sleep(0.05)
     assert len(rig.processes) == 1
     assert rig.tabs()[0]["awaiting_trust"] is False
@@ -1886,7 +1972,8 @@ async def test_the_plain_process_ends_when_the_worktree_replaces_it(rig):
     distrust(rig)
     await rig.hello()
     tab = await rig.create(worktree=True)
-    await rig.output(tab["id"], status("idle"))
+    trust_repo(rig)
+    await rig.output(tab["id"], CLOSED + status("idle"))
     await settle(lambda: len(rig.processes) == 2)
     assert rig.killed == [100]
 
@@ -1897,7 +1984,8 @@ async def test_the_replaced_process_exiting_leaves_the_tab_open(rig):
     distrust(rig)
     await rig.hello()
     tab = await rig.create(worktree=True)
-    await rig.output(tab["id"], status("idle"))
+    trust_repo(rig)
+    await rig.output(tab["id"], CLOSED + status("idle"))
     await settle(lambda: len(rig.processes) == 2)
     rig.processes[0].end(0)
     await asyncio.sleep(0.05)
@@ -1910,7 +1998,7 @@ async def test_declining_trust_leaves_the_tab_at_its_shell(rig):
     distrust(rig)
     await rig.hello()
     tab = await rig.create(worktree=True)
-    await rig.output(tab["id"], status("clear"))
+    await rig.output(tab["id"], CLOSED + SHELL_BACK)
     await asyncio.sleep(0.05)
     assert len(rig.processes) == 1
     assert rig.tabs()[0]["awaiting_trust"] is False

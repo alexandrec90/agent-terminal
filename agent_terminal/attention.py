@@ -25,6 +25,10 @@ turn too, where Codex's is part of its start.
 
 A prompt dismissed with Escape reports `blocked`, then only `idle`: no `done` follows
 (a Claude question, 2.1.353).
+
+Claude's trust screen reports `clear` as it closes, whichever answer closed it (2.1.358):
+`idle` follows some 0.2 s later if the folder was trusted, and the shell's own `clear` if
+not. So the shell signs its one (`SHELL_RETURNED`), which alone says the agent has gone.
 """
 
 from __future__ import annotations
@@ -44,6 +48,8 @@ PASTE_START = "\x1b[200~"
 MAX_OSC = 4096
 
 PROGRAM_STATUS = "7501"
+# What a tab's shell reports once the agent run inside it has ended (`agents.shell_argv`).
+SHELL_RETURNED = f"{PROGRAM_STATUS};state=clear:app=shell"
 
 STARTING = "starting"
 WORKING = "working"

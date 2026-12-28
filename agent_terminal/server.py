@@ -71,6 +71,9 @@ SLOW_MESSAGES = frozenset(
         "describe_deletion",
         "delete_project",
         "restore_project",
+        "carry_open",
+        "carry_take",
+        "carry_copy",
     }
 )
 

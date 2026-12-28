@@ -10,6 +10,7 @@ from agent_terminal.processes import (
     ProcessEntry,
     process_created,
     process_parents,
+    runs_on,
     started_later,
 )
 
@@ -50,6 +51,19 @@ def test_elsewhere_than_windows_nothing_is_known(monkeypatch):
     monkeypatch.setattr(processes.sys, "platform", "linux")
     assert process_parents() is None
     assert process_created(os.getpid()) is None
+    assert not runs_on(os.getpid(), 0)
+
+
+@pytest.mark.ci_e2e  # Windows' own wait on a process
+def test_a_real_process_runs_on_until_it_ends():
+    child = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+    try:
+        assert runs_on(child.pid, 0.1)
+    finally:
+        child.communicate(b"\n")
+    # `child` still holds a handle to it, so Windows still knows the number.
+    assert process_created(child.pid) is not None
+    assert not runs_on(child.pid, 5)
 
 
 def test_the_entry_has_room_for_a_path():

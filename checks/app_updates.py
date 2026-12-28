@@ -1,7 +1,8 @@
 """How the Update button's runs went, from the app's own log.
 
-Run by the acceptance check beside it: `python app_updates.py <agent-terminal.log>`, which
-prints `name = value` lines. Stdlib only. Tested in `tests/test_app_updates_check.py`.
+Run by the two acceptance checks on updates beside it:
+`python app_updates.py <agent-terminal.log>`, which prints `name = value` lines. Stdlib
+only. Tested in `tests/test_app_updates_check.py`.
 """
 
 from __future__ import annotations
@@ -24,7 +25,10 @@ FAILED = "update failed: "
 REPLACED = "uv sync replaced: "
 # The package whose files include `agent-terminal.exe`, the file that was in use.
 APP = "agent-terminal"
-# The closed app still running, in an update that had nothing to replace.
+# What the helper found of the closed app's process, whether or not uv replaced anything.
+ENDED = "the closed app has ended"
+RUNS_ON = "the closed app is still running"
+# Some process running from the app's exe, in an update that had nothing to replace.
 HELD = " is still in use though the app has closed"
 # How Windows refuses to replace a file some process still has open: os errors 32 and 5.
 IN_USE = ("being used by another process", "(os error 32)", "Access is denied", "(os error 5)")
@@ -45,8 +49,13 @@ class Tally:
     failed: int = 0
     # Those that met a file in use, or would have had they replaced it.
     blocked: int = 0
+    # Those whose helper said what became of the closed app, and those where it ran on.
+    looked: int = 0
+    ran_on: int = 0
     started: dt.datetime | None = None
     replacing_app: bool = False
+    # Whether this update is among the blocked, which it is once however many lines say so.
+    counted_blocked: bool = False
     # Reading what uv said of a failure, which runs over several lines.
     failing: bool = False
 
@@ -55,15 +64,20 @@ class Tally:
         self.failing = False
         if message == STARTED:
             self.failed += self.started is not None
-            self.started, self.replacing_app = at, False
+            self.started, self.replacing_app, self.counted_blocked = at, False, False
         elif message.startswith(STAYED):
             self.failed += 1
         elif self.started is None:
             return
         elif message.startswith(REPLACED):
             self.replacing_app = APP in message.removeprefix(REPLACED).split(", ")
+        elif message in (ENDED, RUNS_ON):
+            self.looked += 1
+            if message == RUNS_ON:
+                self.ran_on += 1
+                self.block()
         elif message.endswith(HELD):
-            self.blocked += 1
+            self.block()
         elif message.startswith(DONE):
             self.worked += 1
             self.replaced_app += self.replacing_app
@@ -76,8 +90,13 @@ class Tally:
     def read_refusal(self, words: str) -> None:
         """A line of what a failed update said."""
         if self.failing and any(refusal in words for refusal in IN_USE):
-            self.blocked += 1
+            self.block()
             self.failing = False
+
+    def block(self) -> None:
+        """The update being read met a file in use."""
+        self.blocked += not self.counted_blocked
+        self.counted_blocked = True
 
 
 def updates(lines: Iterable[str], since: dt.datetime, now: dt.datetime) -> Tally:
@@ -106,6 +125,8 @@ def report(lines: Iterable[str], now: dt.datetime) -> list[str]:
         f"updates_that_replaced_the_app_exe = {tally.replaced_app}",
         f"updates_that_failed = {tally.failed}",
         f"updates_blocked_by_a_file_in_use = {tally.blocked}",
+        f"updates_that_looked_for_the_closed_app = {tally.looked}",
+        f"updates_where_the_closed_app_ran_on = {tally.ran_on}",
     ]
 
 

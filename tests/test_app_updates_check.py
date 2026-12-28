@@ -31,7 +31,7 @@ def line(message: str, day: str = "2026-12-24") -> str:
 def updates(*lines: str) -> tuple[int, int, int]:
     """`(worked, failed, blocked by a file in use)`."""
     ended, *found = (int(row.split(" = ")[1]) for row in check.report(lines, NOW))
-    worked, _replaced_app, failed, blocked = found
+    worked, _replaced_app, failed, blocked, _looked, _ran_on = found
     assert ended == worked + failed
     return worked, failed, blocked
 
@@ -60,10 +60,36 @@ def test_one_that_failed_after_replacing_files_is_no_case():
     assert replaced_app(begun, said, *update_that_replaced()) == 0
 
 
-def test_a_closed_app_still_running_shows_on_an_update_with_nothing_to_replace():
+def closed_app(*lines: str) -> tuple[int, int]:
+    """`(updates that looked for it, updates where it ran on)`."""
+    tally = check.updates(lines, NOW - check.WINDOW, NOW)
+    return tally.looked, tally.ran_on
+
+
+def test_an_exe_in_use_shows_on_an_update_with_nothing_to_replace():
     begun, done = update_that_replaced()
     held = line(relaunch.HELD % relaunch.APP_EXE)
     assert updates(begun, held, done) == (1, 0, 1)
+
+
+def test_a_closed_app_still_running_shows_whatever_the_window_ran_from():
+    """A window an update opened runs from Python: nothing holds the exe, and an update
+    whose closed app ran on read as fine."""
+    for begun, *rest in (update_that_replaced(), update_that_replaced("agent-terminal")):
+        assert updates(begun, line(relaunch.RUNS_ON), *rest) == (1, 0, 1)
+        assert closed_app(begun, line(relaunch.RUNS_ON), *rest) == (1, 1)
+        assert updates(begun, line(relaunch.ENDED), *rest) == (1, 0, 0)
+        assert closed_app(begun, line(relaunch.ENDED), *rest) == (1, 0)
+        assert closed_app(begun, *rest) == (0, 0), "a helper that did not look"
+
+
+def test_an_update_is_blocked_once_however_many_lines_say_so():
+    begun, done = update_that_replaced()
+    runs_on, held = line(relaunch.RUNS_ON), line(relaunch.HELD % relaunch.APP_EXE)
+    first, *rest = REFUSED
+    assert updates(begun, runs_on, held, done) == (1, 0, 1)
+    assert updates(begun, runs_on, line(first), *rest) == (0, 1, 1)
+    assert updates(begun, runs_on, done, begun, runs_on, done) == (2, 0, 2)
 
 
 def test_an_update_that_worked_is_counted():
@@ -121,4 +147,6 @@ def test_main_reads_the_log(tmp_path, capsys):
         "updates_that_replaced_the_app_exe = 0",
         "updates_that_failed = 0",
         "updates_blocked_by_a_file_in_use = 0",
+        "updates_that_looked_for_the_closed_app = 0",
+        "updates_where_the_closed_app_ran_on = 0",
     ]

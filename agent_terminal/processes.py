@@ -11,6 +11,8 @@ from collections.abc import Callable, Mapping
 TICKS_PER_SECOND = 10_000_000
 SNAP_PROCESSES = 0x2
 QUERY_LIMITED = 0x1000
+SYNCHRONIZE = 0x100000
+WAIT_TIMEOUT = 0x102
 
 Created = Callable[[int], int | None]
 
@@ -80,6 +82,25 @@ def process_created(pid: int) -> int | None:
     finally:
         kernel32.CloseHandle(handle)
     return created.value if read else None
+
+
+def runs_on(pid: int, seconds: float) -> bool:
+    """Whether a process is still running once `seconds` have passed. Returns as soon as it
+    ends. One that has ended counts as such even while something holds a handle to it."""
+    if sys.platform != "win32":
+        return False
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = kernel32.OpenProcess(SYNCHRONIZE, 0, pid)
+    if not handle:
+        return False
+    try:
+        return kernel32.WaitForSingleObject(handle, int(seconds * 1000)) == WAIT_TIMEOUT
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def started_later(

@@ -10,7 +10,7 @@ import asyncio
 import logging
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -264,6 +264,10 @@ def to_loop(loop: asyncio.AbstractEventLoop, callback: Callable[..., None], *arg
         log.debug("event loop closed; dropped %s", callback)
 
 
+async def nothing_first(_tab: Tab) -> None:
+    """For a runner whose tabs' sessions live on this PC alone."""
+
+
 @dataclass(frozen=True)
 class RunnerEvents:
     """What the manager hears. All of it arrives on the event loop."""
@@ -273,6 +277,9 @@ class RunnerEvents:
     clean_exit: Callable[[str], None]
     # A tab's terminal starts over: a new process, so the old screen means nothing.
     reset: Callable[[str], None]
+    # Awaited before each start, while no process here has the session: takes up what
+    # another PC did with it (`carry_sync.py`).
+    before_start: Callable[[Tab], Awaitable[None]] = nothing_first
 
 
 def _keep(live: LiveTab, events: RunnerEvents) -> None:
@@ -381,8 +388,7 @@ class TabRunner:
         return self.live.get(live.tab.id) is live
 
     def add(self, tab: Tab) -> LiveTab:
-        """Prepare a tab, so it can be shown before its process is up, or with none: one
-        that is asleep."""
+        """Prepare a tab, to be shown before its process is up, or with none while asleep."""
         holder: list[LiveTab] = []
         session = self._sessions.new(
             tab.id,
@@ -449,6 +455,7 @@ class TabRunner:
         if live is None:
             return
         live.size = size
+        await self._events.before_start(tab)
         if tab.agent == agents.LOCAL and not await wait_for_models(
             live, self._settings, self._models, self._events, self.is_open
         ):

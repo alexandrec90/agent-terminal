@@ -21,7 +21,7 @@ from agent_terminal.attention import (
 )
 from agent_terminal.desktop import Desktop, is_web_url
 from agent_terminal.local_models import ModelsHealth
-from agent_terminal.manager import TabManager, switch_view
+from agent_terminal.manager import TabManager, carry_links, switch_view
 from agent_terminal.prompts import claude_transcript_dir
 from agent_terminal.pty_session import SpawnError
 from agent_terminal.runner import LiveTab
@@ -215,6 +215,20 @@ async def test_hello_sends_projects_and_an_empty_state(rig):
     projects = next(m for m in rig.messages if m["type"] == "projects")["projects"]
     assert [p["name"] for p in projects] == ["plain", "repo"]
     assert rig.state()["tabs"] == []
+
+
+@run
+async def test_the_page_is_told_where_else_its_sessions_went_on(rig, monkeypatch):
+    await rig.hello()
+    await rig.manager.handle({"type": "carry"})
+    said = next(m for m in rig.messages if m["type"] == "carry")
+    assert (said["on"], said["sessions"]) == (False, []), "no PC is named to keep them"
+    elsewhere = {"carry": {"state": "ahead", "machine": "ML5"}}
+    monkeypatch.setattr(rig.manager.carry, "tab_fields", lambda _tab: elsewhere)
+    await rig.create()
+    assert rig.state()["tabs"][0]["carry"] == elsewhere["carry"]
+    links = carry_links(rig.manager, rig.messages.append)
+    assert [tab.id for tab in links.tabs()] == list(links.live()) == [links.active_id()]
 
 
 @run
@@ -1043,14 +1057,19 @@ class FieldsBoard:
         return {"pr": f"pr-of-{tab.id}"}
 
 
-def test_tab_state_joins_the_record_the_process_and_the_pr():
+class FieldsCarry:
+    def tab_fields(self, tab: Tab) -> dict[str, Any]:
+        return {"carry": f"carry-of-{tab.id}"}
+
+
+def test_tab_state_joins_the_record_the_process_the_pr_and_the_other_pcs():
     tab = make_saved_tab("p", id="a1")
     live = LiveTab(tab=tab, session=None, status=NEEDS_INPUT)
     live.awaiting_trust = True
     live.limited_until = 5.0
     live.backend = "conpty"
     settings = type("S", (), {"resume_after_limit": True})()
-    state = module.tab_state(tab, live, settings, FieldsBoard())
+    state = module.tab_state(tab, live, settings, FieldsBoard(), FieldsCarry())
     assert state == {
         **tab.to_dict(),
         "status": NEEDS_INPUT,
@@ -1059,6 +1078,7 @@ def test_tab_state_joins_the_record_the_process_and_the_pr():
         "backend": "conpty",
         "resumes_after_limit": True,
         "pr": "pr-of-a1",
+        "carry": "carry-of-a1",
     }
 
 

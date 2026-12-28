@@ -26,8 +26,10 @@ min = 1
 [measure.updates_that_failed]
 max = 0
 
-# Asked of every update, those with nothing to replace too: the helper then tries whether
-# `agent-terminal.exe` could have been replaced, so a closed app still running shows here
-# on any press of Update.
+# Asked of every update, those with nothing to replace too. The helper asks Windows whether
+# the closed app's process has ended, so one still running shows here on any press of
+# Update. It also tries whether `agent-terminal.exe` could have been replaced, which finds
+# any other process running from it. That alone would miss the closed app of a window an
+# update had opened: it runs from Python, not from the exe.
 [measure.updates_blocked_by_a_file_in_use]
 max = 0

@@ -31,6 +31,7 @@ from typing import IO, Any
 
 from agent_terminal.detached import spawn_detached
 from agent_terminal.instance import acquire_instance_lock
+from agent_terminal.processes import process_created, runs_on
 from agent_terminal.settings import Settings
 
 log = logging.getLogger(__name__)
@@ -41,8 +42,13 @@ STEP_TIMEOUT_SECONDS = 600
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MACHINE_ENVIRONMENT = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 USER_ENVIRONMENT = "Environment"
-# The next three are read by `checks/app_updates.py`.
+# How long the closed app's process may take to go once its instance lock is free. Ending is
+# what frees the lock, so this is only for Windows to finish.
+END_GRACE_SECONDS = 2.0
+# The next five are read by `checks/app_updates.py`.
 UPDATING = "the app has exited; updating"
+ENDED = "the closed app has ended"
+RUNS_ON = "the closed app is still running"
 REPLACED = "uv sync replaced: %s"
 HELD = "%s is still in use though the app has closed"
 APP_EXE = "agent-terminal.exe"
@@ -83,6 +89,17 @@ def wait_for_exit(
         sleep(POLL_SECONDS)
         waited += POLL_SECONDS
     return False
+
+
+def app_runs_on(pid: int) -> bool:
+    """Whether the closed app's process is still there, though its lock is free: it could
+    then hold any file an update replaces. `in_use` cannot tell, as a window an update
+    opened runs from Python and not from `APP_EXE`."""
+    started, own = process_created(pid), process_created(os.getpid())
+    if started is None or own is None or started > own:
+        # Gone. A process younger than this one only has the app's old number.
+        return False
+    return runs_on(pid, END_GRACE_SECONDS)
 
 
 def registry_path(winreg: Any) -> str | None:
@@ -174,8 +191,8 @@ def in_use(program: Path) -> bool:
 
 def log_files(result: UpdateResult, exe: Path) -> None:
     """Log what `uv sync` replaced. When it had nothing to replace, log whether it could not
-    have: the closed app still running from `exe`, some seconds on. A file just installed is
-    not asked about, as a virus scanner may have it open."""
+    have, as some process still runs from `exe`. A file just installed is not asked about, as
+    a virus scanner may have it open."""
     if result.replaced:
         log.info(REPLACED, ", ".join(result.replaced))
     elif result.ok and in_use(exe):
@@ -214,6 +231,7 @@ def relaunch_argv(python: str) -> list[str]:
 def launch_relaunch(settings: Settings, checkout: Path, update: bool) -> int:
     """Start this helper for the running app. Returns its pid."""
     argv = [sys.executable, "-m", "agent_terminal.relaunch", "--checkout", str(checkout)]
+    argv += ["--app-pid", str(os.getpid())]
     if update:
         argv.append("--update")
     return spawn_detached(argv, checkout)
@@ -223,6 +241,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="agent_terminal.relaunch")
     parser.add_argument("--checkout", type=Path, required=True)
     parser.add_argument("--update", action="store_true")
+    # Not required: an app started before a pull that brought this in does not send it.
+    parser.add_argument("--app-pid", type=int)
     return parser.parse_args(argv)
 
 
@@ -244,6 +264,11 @@ def main(argv: list[str] | None = None) -> int:
         os.environ["PATH"] = path
     if args.update:
         log.info(UPDATING)
+        if args.app_pid is not None:
+            if app_runs_on(args.app_pid):
+                log.warning(RUNS_ON)
+            else:
+                log.info(ENDED)
         before = head_commit(args.checkout)
         result = apply_update(args.checkout, settings.update_branch, settings.update_log_file)
         log_files(result, Path(sys.executable).with_name(APP_EXE))

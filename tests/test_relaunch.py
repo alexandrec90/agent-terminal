@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -11,12 +12,15 @@ from agent_terminal import relaunch as module
 from agent_terminal.instance import acquire_instance_lock
 from agent_terminal.relaunch import (
     APP_EXE,
+    ENDED,
     HELD,
     MACHINE_ENVIRONMENT,
     REPLACED,
+    RUNS_ON,
     UPDATING,
     USER_ENVIRONMENT,
     UpdateResult,
+    app_runs_on,
     apply_update,
     fresh_path,
     head_commit,
@@ -252,6 +256,50 @@ def test_what_an_update_did_to_the_files_is_logged(tmp_path, monkeypatch, caplog
     assert caplog.messages == [REPLACED % "agent-terminal, ruff", HELD % APP_EXE]
 
 
+@pytest.mark.parametrize(
+    ("app_started", "own_started", "still_there", "expected"),
+    [
+        (100, 200, True, True),
+        (100, 200, False, False),
+        (None, 200, True, False),
+        (300, 200, True, False),  # a later process that was given the app's number
+        (100, None, True, False),
+    ],
+)
+def test_whether_the_closed_app_runs_on(
+    monkeypatch, app_started, own_started, still_there, expected
+):
+    started = {7: app_started, os.getpid(): own_started}
+    monkeypatch.setattr(module, "process_created", started.get)
+    monkeypatch.setattr(module, "runs_on", lambda _pid, _seconds: still_there)
+    assert app_runs_on(7) is expected
+
+
+@pytest.mark.ci_e2e
+def test_a_real_app_that_runs_on_is_seen_though_it_is_not_the_exe(tmp_path):
+    """The window an update opened is `python -m agent_terminal`. A helper started after
+    it, as the real one is, sees it running, and then sees it gone."""
+    ask = "import sys; from agent_terminal.relaunch import app_runs_on as r; print(r(int(sys.argv[1])))"
+    app = subprocess.Popen(
+        [sys.executable, "-c", "import os; print(os.getpid(), flush=True); input()"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert app.stdout is not None
+    pid = app.stdout.readline().strip()
+
+    def helper_says() -> str:
+        argv = [sys.executable, "-c", ask, pid]
+        return subprocess.run(argv, capture_output=True, text=True, check=True).stdout.strip()
+
+    try:
+        assert helper_says() == "True"
+    finally:
+        app.communicate("\n")
+    assert helper_says() == "False"
+
+
 def test_an_update_stops_at_the_first_failure(tmp_path):
     run = Steps(failing="pull")
     log_file = tmp_path / "update.log"
@@ -296,14 +344,31 @@ def test_launch_relaunch_starts_this_module(tmp_path, monkeypatch):
         "agent_terminal.relaunch",
         "--checkout",
         str(tmp_path),
+        "--app-pid",
+        str(os.getpid()),
         "--update",
     ]
+    assert parse_args(started[0][3:]).app_pid == os.getpid()
 
 
 def test_parse_args(tmp_path):
     args = parse_args(["--checkout", str(tmp_path)])
     assert args.checkout == Path(tmp_path)
     assert args.update is False
+    assert args.app_pid is None, "an app from before the argument sends none"
+
+
+@pytest.mark.parametrize(("runs_on", "said"), [(True, RUNS_ON), (False, ENDED)])
+def test_main_says_what_became_of_the_closed_app(tmp_path, monkeypatch, caplog, runs_on, said):
+    caplog.set_level("INFO")
+    monkeypatch.setenv("AGENT_TERMINAL_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(module, "spawn_detached", lambda *_: 1)
+    monkeypatch.setattr(module, "app_runs_on", lambda pid: runs_on and pid == 7)
+    monkeypatch.setattr(module, "apply_update", lambda *_: UpdateResult(True, "sync"))
+    monkeypatch.setattr(module, "in_use", lambda _exe: False)
+    monkeypatch.setattr(module, "head_commit", lambda _checkout: "bbb")
+    assert main(["--checkout", str(tmp_path), "--update", "--app-pid", "7"]) == 0
+    assert caplog.messages[-3:] == [UPDATING, said, "update done: now running bbb"]
 
 
 def test_main_updates_records_and_starts_the_app(tmp_path, monkeypatch, caplog):

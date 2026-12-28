@@ -1,0 +1,22 @@
+# An acceptance check (devkit's `scripts/acceptance.py`, `.claude/rules/local-e2e.md`).
+#
+# Beside `update-replaces-the-app.toml`, which waits for an update that replaces the app's
+# own exe, about once a month. This one is about every press of Update.
+
+request = "#205: A closed app that keeps running is therefore red on any press of Update, not only on the rare one that replaces the exe."
+symptom = "QA of #205 (2026-12-27): a closed app ran on for 20 s after Update. In a window that an earlier update had opened, which runs as `python -m agent_terminal` and not from `agent-terminal.exe`, the update logged nothing of it and counted as one that worked."
+asked = "2026-12-27"
+on = "DESKTOP-ML5F3PJ"
+# An update whose helper asked Windows whether the closed app's process had ended, and logged
+# the answer, either way. One by an older helper, or that logged no answer, is no case.
+case = "updates_that_looked_for_the_closed_app"
+
+run = [
+  '"{python}" "{checkout}\checks\app_updates.py" "{home}\AppData\Local\AgentTerminal\agent-terminal.log"',
+]
+
+[measure.updates_that_looked_for_the_closed_app]
+min = 1
+
+[measure.updates_where_the_closed_app_ran_on]
+max = 0

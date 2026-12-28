@@ -9,6 +9,8 @@ Seen from Claude Code 2.1.332 and Codex 0.166:
              alike. `claude -w` in an untrusted folder exits 1 rather than asking, which
              is why `runner.py` has a step for it. Plain `claude` on the trust screen
              reports `state=blocked:kind=permission`, so that is not yet an answer.
+             The record is written some 0.2 s after the `idle` that follows a yes
+             (2.1.358), so a Claude ended at that `idle` has not saved the answer.
     Codex    `[projects.'<lowercase path>'] trust_level = "trusted"` in `config.toml`, on
              the repository root. `codex --worktree` asks for itself.
 """

@@ -18,6 +18,7 @@ from agent_terminal.attention import (
     NEEDS_INPUT,
     NO_MODELS,
     SHELL,
+    SHELL_RETURNED,
     WORKING,
     Presence,
 )
@@ -35,9 +36,11 @@ from agent_terminal.runner import (
     note_dismissed_prompt,
     note_screen,
     note_untyped_turn,
+    reported_state,
     restore_state,
     state_of,
     to_loop,
+    trust_saved,
 )
 from agent_terminal.runner_local import QuietReader, wait_for_models
 from agent_terminal.sessions import LocalSessions, Survivor
@@ -707,8 +710,12 @@ def test_closing_during_the_swap_starts_nothing(tmp_path):
         tab.worktree = True
         live = rig.runner.add(tab)
         live.session = old = SlowToClose()
+        entries = {tmp_path.as_posix(): {"hasTrustDialogAccepted": True}}
+        (tmp_path / "claude.json").write_text(json.dumps({"projects": entries}))
         reopening = asyncio.create_task(rig.runner._reopen(live))
-        await asyncio.sleep(0)
+        # The trust record is read first; the swap has begun once the tab has a new session.
+        await settle(lambda: rig.runner.live["t"] is not live)
+        assert rig.runner.live["t"] is not live
         await rig.runner.close("t")
         old.let_go.set()
         await reopening
@@ -1148,6 +1155,25 @@ def test_claude_code_on_the_profile_asks_for_trust_as_claude_does(tmp_path):
         ]
 
     run(tmp_path, body)
+
+
+def test_a_clear_on_the_trust_screen_counts_only_from_the_shell(tmp_path):
+    async def body(rig: Rig) -> None:
+        live = rig.runner.add(make_tab(tmp_path))
+        assert reported_state(live, "7501;state=clear") == "clear"
+        live.awaiting_trust = True
+        assert reported_state(live, "7501;state=clear") is None
+        assert reported_state(live, "7501;state=idle") == IDLE
+        assert reported_state(live, SHELL_RETURNED) == "clear"
+
+    run(tmp_path, body)
+
+
+def test_a_trust_never_saved_is_waited_on_for_a_while_and_logged(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(runner_module, "TRUST_SAVED_SECONDS", 0.1)
+    settings = Settings(data_dir=tmp_path, claude_config_file=tmp_path / "claude.json")
+    asyncio.run(trust_saved(settings, make_tab(tmp_path)))
+    assert "no trust recorded" in caplog.text
 
 
 def test_a_quiet_tool_is_read_from_its_output(tmp_path):

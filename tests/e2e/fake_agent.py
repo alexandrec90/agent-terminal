@@ -16,6 +16,7 @@ from pathlib import Path
 ESC = "\x1b"
 ST = f"{ESC}\\"
 REPLY_TIMEOUT_SECONDS = 5
+TRUST_STEP_SECONDS = 0.2
 PROMPT = "\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT}"
 LINK_URL = "https://example.com/from-the-agent"
 LINK_TEXT = "the page to open"
@@ -82,17 +83,21 @@ def record_trust() -> None:
 
 
 def pass_trust_screen(reports: bool) -> bool:
-    """As Claude Code 2.1.332: the screen reports itself as `blocked` to a terminal that
-    answered the status query, and `no` leaves."""
+    """As Claude Code 2.1.358: the screen reports itself as `blocked` to a terminal that
+    answered the status query, and `clear` as either answer closes it. `no` leaves."""
     if reports:
         # base64 of "trust this folder", as the real one sends it.
         status("blocked:kind=permission:msg=dHJ1c3QgdGhpcyBmb2xkZXI=")
     emit("Is this a project you trust? (yes/no)\r\n")
-    if sys.stdin.readline().strip() != "yes":
-        status("clear")
-        return False
-    record_trust()
-    return True
+    accepted = sys.stdin.readline().strip() == "yes"
+    emit(f"{ESC}]7501;state=clear{ST}")
+    if accepted:
+        # The real one is up, and says so, before it saves the answer.
+        time.sleep(TRUST_STEP_SECONDS)
+        status("idle")
+        time.sleep(TRUST_STEP_SECONDS)
+        record_trust()
+    return accepted
 
 
 def compose() -> None:

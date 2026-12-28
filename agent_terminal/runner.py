@@ -34,6 +34,10 @@ from agent_terminal.store import Tab
 log = logging.getLogger(__name__)
 
 DECLINED_NOTE = "\r\nThis folder wasn't trusted, so no worktree was made.\r\n"
+# Claude saves a yes to its trust screen just after it reports itself up (`trust.py`), so
+# the process that asked is kept this long at most for the record to be there.
+TRUST_SAVED_SECONDS = 5.0
+TRUST_POLL_SECONDS = 0.05
 # Between the two resizes of `redraw`: long enough that the process sees two changes.
 REDRAW_GAP_SECONDS = 0.15
 # What Claude Code's fullscreen renderer writes first: entering the alternate screen.
@@ -212,13 +216,38 @@ def note_dismissed_prompt(live: LiveTab, before: Presence, state: str, after: Pr
     )
 
 
+def reported_state(live: LiveTab, payload: str) -> str | None:
+    """The agent's state in an OSC payload, if it is one. The `clear` an agent sends as its
+    trust screen closes is none: it comes with either answer, and what follows says which."""
+    state = attention.parse_program_state(payload)
+    if state == "clear" and live.awaiting_trust and payload != attention.SHELL_RETURNED:
+        return None
+    return state
+
+
+def _is_trusted(settings: Settings, tab: Tab, folder: str) -> bool:
+    asks = agents.trust_agent(tab.agent, tab.local_client)
+    return trust.is_trusted(settings, asks, Path(folder))
+
+
+async def trust_saved(settings: Settings, tab: Tab) -> None:
+    """Wait for the agent to have recorded that it trusts the tab's project. One that never
+    does is not waited on for good: its next start says for itself what is wrong."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + TRUST_SAVED_SECONDS
+    while not await loop.run_in_executor(None, _is_trusted, settings, tab, tab.project_path):
+        if loop.time() >= deadline:
+            log.warning("tab %s: no trust recorded for %s", tab.id, tab.project_path)
+            return
+        await asyncio.sleep(TRUST_POLL_SECONDS)
+
+
 def first_launch(settings: Settings, live: LiveTab, prompt: str | None = None) -> agents.Launch:
     """The tab's start, or the step before it. `claude -w` in a folder not yet trusted
     exits instead of asking, so Claude runs plain to ask and `TabRunner._reopen` follows."""
     tab = live.tab
     launch = agents.launch_for(tab, settings, prompt)
-    asks = agents.trust_agent(tab.agent, tab.local_client)
-    if launch.resumes or trust.is_trusted(settings, asks, Path(launch.cwd)):
+    if launch.resumes or _is_trusted(settings, tab, launch.cwd):
         return launch
     live.awaiting_trust = True
     if agents.speaks_claude(tab) and launch.makes_worktree:
@@ -469,6 +498,9 @@ class TabRunner:
         the agent says now is believed: asked again, a `claude -w` that still refuses would
         loop, and its own message is the better thing to leave on screen."""
         tab = live.tab
+        await trust_saved(self._settings, tab)
+        if not self.is_open(live):
+            return  # closed during the wait
         fresh = self.add(tab)
         fresh.size = live.size
         fresh.backend = live.backend
@@ -545,7 +577,7 @@ class TabRunner:
         """Take one OSC payload, returning True if the tab changed."""
         tab = live.tab
         before = _seen(live)
-        state = attention.parse_program_state(payload)
+        state = reported_state(live, payload)
         if state is not None:
             unsettled = judge_screen(live, state)
             if unsettled is not None:
@@ -584,8 +616,9 @@ class TabRunner:
             self.trees.look_for(tab)
 
     def _past_trust(self, live: LiveTab, state: str) -> None:
-        """The first state after the trust screen answers it: `clear` if it was declined,
-        since the agent has gone, and anything else if it went on. `blocked` is the
+        """The first state after the trust screen answers it: the shell's `clear` if it was
+        declined, since the agent has gone, and anything else if it went on. The screen's
+        own `clear` never gets here (`reported_state`), and `blocked` is the
         screen itself, which Claude Code 2.1.332 reports as
         `state=blocked:kind=permission:msg=<"trust this folder">` while it waits."""
         if state == attention.BLOCKED:

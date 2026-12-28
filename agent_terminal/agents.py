@@ -17,6 +17,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from agent_terminal import opencode
+from agent_terminal.attention import SHELL_RETURNED
 from agent_terminal.gitinfo import folder_stands
 from agent_terminal.settings import Settings
 from agent_terminal.store import Tab
@@ -60,7 +61,7 @@ INHERITED_PREFIXES_TO_DROP = ("CLAUDE_CODE_SESSION_", "CLAUDE_CODE_MESSAGING_")
 CLASSIC_RENDERER = MappingProxyType({"CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN": "1"})
 
 # PowerShell's spelling of the OSC 7501 `clear` that `attention.py` reads.
-AGENT_RETURNED = '"`e]7501;state=clear`e\\"'
+AGENT_RETURNED = f'"`e]{SHELL_RETURNED}`e\\"'
 
 # Records before the first `cwd` in a real transcript: mode, owner, worktree state and
 # file history. A generous bound, so a long transcript is never read whole.

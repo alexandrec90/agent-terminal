@@ -51,7 +51,36 @@ def test_elsewhere_than_windows_nothing_is_known(monkeypatch):
     monkeypatch.setattr(processes.sys, "platform", "linux")
     assert process_parents() is None
     assert process_created(os.getpid()) is None
-    assert not runs_on(os.getpid(), 0)
+    assert runs_on(os.getpid(), 0) is None
+
+
+class FakeKernel:
+    """`kernel32` for `runs_on`: the handle it opens, and what the wait on it returns."""
+
+    def __init__(self, handle: int, waited: int) -> None:
+        self.OpenProcess = lambda *_: handle
+        self.WaitForSingleObject = lambda *_: waited
+        self.closed: list[int] = []
+        self.CloseHandle = lambda opened: self.closed.append(opened)
+
+
+@pytest.mark.parametrize(
+    ("handle", "error", "waited", "expected"),
+    [
+        (5, 0, processes.WAIT_ENDED, False),
+        (5, 0, processes.WAIT_TIMEOUT, True),
+        (5, 0, 0xFFFFFFFF, None),  # the wait itself failed
+        (0, processes.NO_SUCH_PROCESS, 0, False),
+        (0, 5, 0, None),  # access denied
+    ],
+)
+def test_only_a_process_seen_to_end_has_ended(monkeypatch, handle, error, waited, expected):
+    kernel = FakeKernel(handle, waited)
+    monkeypatch.setattr(processes.sys, "platform", "win32")
+    monkeypatch.setattr(processes.ctypes, "WinDLL", lambda *_, **__: kernel, raising=False)
+    monkeypatch.setattr(processes.ctypes, "get_last_error", lambda: error, raising=False)
+    assert runs_on(7, 0) is expected
+    assert kernel.closed == ([handle] if handle else [])
 
 
 @pytest.mark.ci_e2e  # Windows' own wait on a process
@@ -63,7 +92,7 @@ def test_a_real_process_runs_on_until_it_ends():
         child.communicate(b"\n")
     # `child` still holds a handle to it, so Windows still knows the number.
     assert process_created(child.pid) is not None
-    assert not runs_on(child.pid, 5)
+    assert runs_on(child.pid, 5) is False
 
 
 def test_the_entry_has_room_for_a_path():

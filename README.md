@@ -72,12 +72,20 @@ asks the router as it opens and every 5 seconds while it stays open, so a model 
 meanwhile brings the choice back. A model on another PC counts: Local stays on offer while
 the router can reach any in its chain.
 
-**Turning this PC's model on and off.** On a PC where offline-ai runs a model of the chain,
-a line in the sidebar and in the dialog says whether it is off, loading or on, with a
-**Turn on** or **Turn off** button. The model's server is offline-ai's SYSTEM task
-`offline-ai-<role>`, which only an administrator may start, so Windows asks each time.
-Loading takes a few minutes, and Local comes back once the router reaches the model. A PC
-that runs none, or whose router is not running, shows no line.
+**Turning the model on and off, from any PC.** When the router's chain has a model that
+offline-ai leaves off until someone starts it (`autostart = false`), a line in the sidebar
+and in the dialog names the PC it runs on and says whether it is off, loading or on, with a
+**Turn on** or **Turn off** button. The button runs offline-ai's own
+`python scripts/serve.py start|stop --role <role>`, which works directly on the model's own
+PC and over SSH from another. Neither asks for an administrator. Loading takes a few
+minutes, and Local comes back once the router reaches the model.
+
+- **That PC cannot be reached** is its own state, with no button: neither the model's port
+  nor SSH answers there. An off model on a PC that is on reads **off**.
+- **A start or stop that fails** shows offline-ai's reason beside the button.
+- **No line** means the router is not running, its chain has no such model, or offline-ai's
+  checkout is not on this PC (`AGENT_TERMINAL_OFFLINE_AI_DIR`, by default `offline-ai`
+  beside the other projects). A model offline-ai starts by itself at boot gets no button.
 
 | `AGENT_TERMINAL_LOCAL_CLIENT` | Runs | Worktree | Resumes | Sleeps | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -257,7 +265,7 @@ agent_terminal/              the app
   agents.py                  how each agent is launched and resumed
   codex_sessions.py          finding a Codex tab's session on disk
   local_models.py            whether offline-ai's router can answer a local tab
-  model_power.py             turning this PC's model on and off; elevate.py asks Windows
+  model_power.py             turning the local model on and off, on whichever PC it runs
   quiet.py                   a local tool's state, from its output, when it reports none
   local_sessions.py          which Claude Code sessions began local, so they reopen local
   runner.py                  a tab's process; pty_session.py is the pseudo-console

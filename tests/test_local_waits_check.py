@@ -4,7 +4,7 @@ import datetime as dt
 import importlib.util
 from pathlib import Path
 
-from agent_terminal.model_power import MODEL_LINE, OFF, ON, STARTING
+from agent_terminal.model_power import MODEL_LINE, OFF, ON, STARTING, UNREACHABLE
 
 SCRIPT = Path(__file__).resolve().parents[1] / "checks" / "local_waits.py"
 spec = importlib.util.spec_from_file_location("local_waits_check", SCRIPT)
@@ -79,7 +79,7 @@ def test_models_back_end_the_wait():
 
 
 def test_the_check_reads_the_states_the_app_tells():
-    states = {MODEL_LINE % OFF, MODEL_LINE % STARTING}
+    states = {MODEL_LINE % state for state in (OFF, STARTING, UNREACHABLE)}
     assert states == set(check.WAITED_WITH) and MODEL_LINE % ON == check.BACK
 
 

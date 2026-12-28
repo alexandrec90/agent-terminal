@@ -17,6 +17,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import fake_offline_ai
 import pytest
 from driver import GIT_IDENTITY, App, Window, claude_home, missing_shell
 from fake_agent import LINK_TEXT, LINK_URL, PROMPT
@@ -1440,33 +1441,27 @@ def test_local_is_greyed_out_while_its_models_are_off(tmp_path, router):
     scenario(tmp_path, body, router)
 
 
-def test_the_model_on_this_pc_is_switched_from_the_sidebar_and_the_dialog(tmp_path, router):
+def test_the_model_is_switched_from_the_sidebar_and_the_dialog(tmp_path, router):
     async def body(_app: App, window: Window) -> None:
-        # Kept from the backend: the real switch puts up Windows' own prompt.
-        await window.js(
-            "(() => { window.__switched = []; const send = WebSocket.prototype.send;"
-            " WebSocket.prototype.send = function (data) { const sent = JSON.parse(data);"
-            " if (sent.type === 'model_switch') { window.__switched.push(sent.on); return; }"
-            " send.call(this, data); }; })()"
-        )
         sidebar, dialog = "#sidebar .model-switch", "#new-tab .model-switch"
         text = "document.querySelector('{}').textContent"
-        await window.wait(f"{text.format(sidebar)}.includes('model: off')", "the model, off")
+        name = f"Local model on {fake_offline_ai.PC}"
+        await window.wait(f"{text.format(sidebar)}.includes('{name}: off')", "the model, off")
         await window.click(f"{sidebar} button")
-        assert await window.js("window.__switched") == [True]
-        await window.click("#new-group")
-        await window.click(f"{dialog} button")
-        assert await window.js("window.__switched") == [True, True]
+        await window.wait(f"{text.format(sidebar)}.includes('{name}: loading')", "it to load")
+        assert fake_offline_ai.calls(checkout) == ["start --role main"]
 
         router.on = True
-        await window.wait(f"{text.format(dialog)}.includes('model: on')", "the model, on")
+        await window.click("#new-group")
+        await window.wait(f"{text.format(dialog)}.includes('{name}: on')", "the model, on")
+        # What offline-ai says when it could not is shown as it said it.
+        fake_offline_ai.refuse(checkout, "it did not stop")
         await window.click(f"{dialog} button")
-        assert await window.js("window.__switched") == [True, True, False]
+        await window.wait(f"{text.format(dialog)}.includes('it did not stop')", "the reason")
+        assert fake_offline_ai.calls(checkout) == ["start --role main", "stop --role main"]
 
     router.on = False
-    launcher = tmp_path / "offline-ai" / "run" / "main.ps1"
-    launcher.parent.mkdir(parents=True)
-    launcher.write_text("", encoding="utf-8")
+    checkout = fake_offline_ai.install(tmp_path / "offline-ai")
     scenario(tmp_path, body, router)
 
 
@@ -1477,7 +1472,8 @@ def test_a_saved_local_tab_waiting_for_its_models_leaves_the_window_usable(tmp_p
         await window.wait(f"{meta}?.includes('models down, retrying')", "what the tab waits on")
         assert "attention" not in (await window.tab_class("saved")).split()
         await window.wait(
-            "document.querySelector('#sidebar .model-switch').textContent.includes('model: off')",
+            "document.querySelector('#sidebar .model-switch').textContent"
+            f".includes('Local model on {fake_offline_ai.PC}: off')",
             "the model's line",
         )
         assert "this PC's model: off" in app_log(app)
@@ -1488,9 +1484,7 @@ def test_a_saved_local_tab_waiting_for_its_models_leaves_the_window_usable(tmp_p
         assert {tab["id"] for tab in await window.tabs()} == {"saved", claude}
 
     router.on = False
-    launcher = tmp_path / "offline-ai" / "run" / "main.ps1"
-    launcher.parent.mkdir(parents=True)
-    launcher.write_text("", encoding="utf-8")
+    fake_offline_ai.install(tmp_path / "offline-ai")
     saved = Tab(
         id="saved",
         project="alpha",

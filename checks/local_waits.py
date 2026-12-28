@@ -22,7 +22,7 @@ WAITING = re.compile(r"local tab \S+: models unavailable: ")
 TOLD = "this PC's model: "
 # What the page is told while it draws the `Local model` line for a model not up yet, and
 # while it draws no line at all. `on` is neither: the models are back, so nothing waits.
-WAITED_WITH = (TOLD + "off", TOLD + "starting")
+WAITED_WITH = (TOLD + "off", TOLD + "starting", TOLD + "unreachable")
 NO_LINE = TOLD + "none here"
 BACK = TOLD + "on"
 

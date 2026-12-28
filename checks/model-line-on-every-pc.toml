@@ -1,0 +1,22 @@
+# An acceptance check (devkit's `scripts/acceptance.py`, `.claude/rules/local-e2e.md`).
+#
+# The app logs what it tells the page about the local model; "none here" hides the line
+# with its Turn on / Turn off button. alex-pc hosts no such model, but its router lists
+# `main` on another PC.
+
+request = "Make the local model's Turn on / Turn off control work from every PC, not only the one hosting the model."
+symptom = "2026-12-28, on alex-pc: the router was up and listed `main` on desktop-ml5f3pj, and the app showed no line for it."
+asked = "2026-12-28"
+on = "alex-pc"
+# Nothing to judge until the owner opens the app again.
+case = "starts_told"
+
+run = [
+  '"{python}" "{checkout}\checks\model_line.py" "{home}\AppData\Local\AgentTerminal\agent-terminal.log"',
+]
+
+[measure.starts_told]
+min = 1
+
+[measure.starts_without_the_line]
+max = 0

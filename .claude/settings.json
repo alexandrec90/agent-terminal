@@ -14,5 +14,10 @@
     "OTEL_METRIC_EXPORT_INTERVAL": "10000",
     "OTEL_LOGS_EXPORT_INTERVAL": "5000",
     "OTEL_RESOURCE_ATTRIBUTES": "service.name=agent-terminal,service.instance.id=agent-terminal,deployment.environment=local"
+  },
+  "worktree": {
+    "symlinkDirectories": [
+      "web-libraries/node_modules"
+    ]
   }
 }

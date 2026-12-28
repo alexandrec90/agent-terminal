@@ -63,3 +63,7 @@ Thumbs.db
 # it, and anything reading dirtiness (`sweep.classify`, the session-start banner) calls
 # the checkout `holds_uncommitted` for as long as the worktree exists.
 .claude/worktrees/
+
+# Claude Code links these into every `claude --worktree` tree (worktree.symlinkDirectories
+# in .claude/settings.json). A link is a file to git, which a `dir/` pattern never matches.
+/web-libraries/node_modules

@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import threading
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable
@@ -17,9 +18,10 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from agent_terminal import carry, carry_store
-from agent_terminal.carry import AHEAD, BEHIND, DIVERGED, Entry, Known
+from agent_terminal import carry, carry_past, carry_store
+from agent_terminal.carry import AHEAD, DIVERGED, Entry, Known
 from agent_terminal.carry_store import Store, StoreError
+from agent_terminal.history import PastSession, TreeFacts
 from agent_terminal.settings import Settings
 from agent_terminal.store import Tab
 
@@ -27,6 +29,8 @@ log = logging.getLogger(__name__)
 
 # What is remembered of a session with no tab, in case it is opened again.
 FORGET_SECONDS = 60 * 24 * 3600.0
+# How long the app's close waits to leave its last index.
+FINISH_SECONDS = 5.0
 
 
 def load_known(path: Path) -> dict[str, Known]:
@@ -93,6 +97,7 @@ class Shelf:
         self.read_at = float("-inf")
         self.tried_at = float("-inf")
         self._index = ""
+        self._leaving = threading.Lock()
         self._unused: set[str] = set()
 
     async def reach(self, work: Callable[[], Any]) -> tuple[bool, Any]:
@@ -132,10 +137,12 @@ class Shelf:
         known = self.known.get(session_id or "")
         if known is None:
             return None
-        found = {
-            carry.relation(known.entry, entry): entry
-            for entry in heads(self.entries_of(known.entry.session_id))
-        }
+        found: dict[str, Entry] = {}
+        for entry in heads(self.entries_of(known.entry.session_id)):
+            stands = carry.relation(known.entry, entry)
+            # A side the user closed there is done with: it calls for nothing here.
+            if stands != DIVERGED or not entry.closed:
+                found[stands] = entry
         state = next((state for state in (DIVERGED, AHEAD) if state in found), None)
         return (state, found[state]) if state else None
 
@@ -145,16 +152,31 @@ class Shelf:
         opened = {e.session_id for found in self.others.values() for e in found if not e.closed}
         return [entry for one in sorted(opened - here) for entry in heads(self.entries_of(one))]
 
+    def closed_elsewhere(self) -> list[Entry]:
+        """The newest state of each session the other PCs saved and no PC has a tab of."""
+        opened = {tab.session_id for tab in self._tabs()}
+        saved: dict[str, list[Entry]] = defaultdict(list)
+        for found in list(self.others.values()):
+            for entry in found:
+                saved[entry.session_id].append(entry)
+                if not entry.closed:
+                    opened.add(entry.session_id)
+        return [e for one, found in saved.items() if one not in opened for e in heads(found)]
+
+    def past(self, folder: Path) -> list[tuple[PastSession, TreeFacts]]:
+        """The other PCs' closed sessions of a folder, for its group's dialog. Blocking."""
+        return carry_past.offered(self.closed_elsewhere(), folder)
+
     def own_entries(self) -> list[Entry]:
-        """What this PC's index says: its open tabs, and any it closed that another PC
-        still has as it was before."""
+        """What this PC's index says: its open tabs, and the sessions with none that it
+        remembers, for the others to resume, but not one that went on elsewhere since."""
         here = {tab.session_id for tab in self._tabs()}
         found = []
         for session_id, known in self.known.items():
             others = self.entries_of(session_id)
             if session_id in here:
                 found.append(replace(known.entry, closed=False))
-            elif any(carry.relation(known.entry, e) == BEHIND and not e.closed for e in others):
+            elif not any(carry.relation(known.entry, e) == AHEAD for e in others):
                 found.append(replace(known.entry, closed=True))
         return found
 
@@ -166,14 +188,26 @@ class Shelf:
             return not self.problem
 
         def leave() -> None:
-            file = self._settings.data_dir / "carry-index.json"
-            file.write_text(text, encoding="utf-8")
-            self._store.put({f"{carry_store.MACHINES}/{self.machine}.json": file})
+            # In turn: the index left as the app closes may meet one still on its way.
+            with self._leaving:
+                file = self._settings.data_dir / "carry-index.json"
+                file.write_text(text, encoding="utf-8")
+                self._store.put({f"{carry_store.MACHINES}/{self.machine}.json": file})
 
         reached, _ = await self.reach(leave)
         if reached:
             self._index = text
         return reached
+
+    async def finish(self) -> None:
+        """As the app closes, tell the other PCs of a tab closed in its last seconds: they
+        would list it as open until this app next runs."""
+        if self.problem or self.read_at == float("-inf"):
+            return
+        try:
+            await asyncio.wait_for(self.publish(()), FINISH_SECONDS)
+        except TimeoutError:
+            log.warning("closed before the other PCs could be told of the last tabs")
 
     async def read(self) -> None:
         """Read what the other PCs have open."""

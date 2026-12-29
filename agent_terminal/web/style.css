@@ -445,7 +445,7 @@ button {
   font-size: 12px;
 }
 
-/* The tabs on the user's other PCs: under the groups, and never most of the sidebar. */
+/* What there is to say of the user's other PCs, whose tabs are in the groups. */
 #other-pcs {
   flex: none;
   max-height: 35%;
@@ -456,10 +456,6 @@ button {
 
 #other-pcs[hidden] {
   display: none;
-}
-
-#other-pcs.folded .group-fold {
-  transform: rotate(-90deg);
 }
 
 .tab.carried .tab-title {
@@ -477,6 +473,10 @@ button {
   color: var(--attention);
   font-size: 11px;
   overflow-wrap: anywhere;
+}
+
+.carry-note.opening {
+  color: var(--muted);
 }
 
 .tab-chip.carry {

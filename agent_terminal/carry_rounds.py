@@ -1,5 +1,6 @@
 """The rounds that keep the store up to date: every few seconds, save the tabs whose turn
-ended, leave this PC's index if it changed, and once a minute read the other PCs'.
+ended, leave this PC's index if it changed, and once a minute read the other PCs'. Then
+one of the recent sessions that have no tab, until the store has them all.
 
 Runs on the event loop.
 """
@@ -28,6 +29,8 @@ POLL_SECONDS = 60.0
 # edits by hand. Sooner for the tab on screen.
 QUIET_CHECK_SECONDS = 600.0
 SWEEP_SECONDS = 3600.0
+# How often sessions with no tab are looked for.
+PAST_LOOK_SECONDS = 3600.0
 
 # A transcript's size and date.
 Look = tuple[int, int]
@@ -54,7 +57,13 @@ class Rounds:
         claude_home: Path,
         live: Callable[[], dict[str, LiveTab]],
         active_id: Callable[[], str | None],
+        find_past: Callable[[], list[Tab]],
     ) -> None:
+        """`find_past` gives the sessions with no tab that are still to be saved. Blocking."""
+        self._find_past = find_past
+        self._past: list[Tab] = []
+        # When to look for them next: not as the app starts, with every tab starting too.
+        self.past_at = time.monotonic() + POLL_SECONDS
         self._shelf = shelf
         self._carrier = carrier
         self._claude_home = claude_home
@@ -105,6 +114,17 @@ class Rounds:
         if now - self._swept_at >= SWEEP_SECONDS and not shelf.problem:
             self._swept_at = now
             await shelf.reach(shelf.sweep)
+        await self._save_past(now)
+
+    async def _save_past(self, now: float) -> None:
+        """Save one session that has no tab, so the open ones never wait on them all."""
+        if now >= self.past_at:
+            self.past_at = now + PAST_LOOK_SECONDS
+            self._past = await asyncio.get_running_loop().run_in_executor(None, self._find_past)
+        here = {one.tab.session_id for one in self._live().values()}
+        self._past = [tab for tab in self._past if tab.session_id not in here]
+        if self._past:
+            await self._save(self._past.pop(0))
 
     async def _save_due(self, now: float) -> None:
         """Save each tab between turns whose transcript moved and then held still, and now

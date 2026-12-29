@@ -142,9 +142,8 @@ class TabManager:
         self._projects = ProjectRequests(
             settings, emit, loop, self._desktop, gh, lambda: open_folders(self._tabs)
         )
-        history = SessionHistory(
-            settings, self.board, loop, emit, HistoryLinks(lambda: self._tabs, self._open_or_show)
-        )
+        past = HistoryLinks(lambda: self._tabs, self._open_or_show, self.carry.shelf.past)
+        history = SessionHistory(settings, self.board, loop, emit, past)
         self._handlers: dict[str, Callable[[dict[str, Any]], Awaitable[None]]] = {
             "hello": self._on_hello,
             "create": self._on_create,
@@ -388,6 +387,7 @@ class TabManager:
         if keep_processes:
             self.runner.remember_all()
             await self.sessions.detach()
-            return
-        await self.runner.close_all()
-        await self.sessions.shutdown()
+        else:
+            await self.runner.close_all()
+            await self.sessions.shutdown()
+        await self.carry.shelf.finish()  # last, as it may wait on the network

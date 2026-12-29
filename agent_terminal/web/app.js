@@ -3,7 +3,7 @@ import { reportErrorsTo } from "./errors.js";
 // Second, so a page whose vendored scripts did not run reloads before anything reads them.
 import "./vendor.js";
 import { AppBar } from "./appbar.js";
-import { OtherPcs } from "./carry.js";
+import { carriedRow, renderCarryNotes } from "./carry.js";
 import { confirmAction } from "./confirm.js";
 import { connect } from "./connection.js";
 import { NewTabDialog } from "./dialog.js";
@@ -11,7 +11,7 @@ import { ModelSwitch } from "./model-switch.js";
 import { Productivity } from "./productivity.js";
 import { UsageMeters } from "./usage.js";
 import { ReviewPanel } from "./review.js";
-import { refreshTimes, renderSidebar } from "./sidebar.js";
+import { refreshTimes, renderSidebar, visibleGroups } from "./sidebar.js";
 import { SidebarWidth } from "./sidebar-width.js";
 import { Terminals } from "./terminals.js";
 
@@ -27,6 +27,9 @@ let folded = new Set();
 let hidden = new Set();
 // Groups that stay with no tab in them, `{path, name}` each.
 let kept = [];
+// The sessions open on the user's other PCs and not here, and the last count reported.
+let carried = [];
+let carriedReport = "";
 let synced = false;
 let appStatus = null;
 // Mid-drag, a redraw would take the dragged row away: hold it until the drop.
@@ -53,6 +56,23 @@ function closeGroup(entry) {
   confirmAction(lines, "Close group", close);
 }
 
+function openCarried({ session_id, version }) {
+  send({ type: "carry_open", session_id, version });
+}
+
+function setCarried(message) {
+  renderCarryNotes(document.getElementById("other-pcs"), message);
+  carried = message.sessions;
+  render();
+  // For the app's log, whenever it changes: how many there are, and in their groups.
+  const groupsShown = visibleGroups(tabs, prs, hidden, groupOrder, kept, carried);
+  const grouped = groupsShown.reduce((sum, entry) => sum + entry.carried.length, 0);
+  const report = `${carried.length} ${grouped}`;
+  if (report === carriedReport) return;
+  carriedReport = report;
+  send({ type: "carry_shown", sessions: carried.length, grouped });
+}
+
 const actions = {
   activate: (id) => {
     review.close();
@@ -74,6 +94,7 @@ const actions = {
   land: (id) => send({ type: "land", id }),
   carry: (tab) =>
     send({ type: tab.carry.state === "ahead" ? "carry_take" : "carry_copy", id: tab.id }),
+  carriedRow: (session) => carriedRow(session, filterBox.value, openCarried),
   review: (pr) => {
     // Out of the terminal underneath, or typing here would reach its agent unseen.
     document.activeElement?.blur();
@@ -93,6 +114,7 @@ const dialog = new NewTabDialog({
   listPast: (path) => send({ type: "past_sessions", path }),
   pastShown: (seen) => send({ type: "past_sessions_shown", ...seen }),
   resume: (choice) => send({ type: "resume_session", ...choice }),
+  openCarried,
   listRemote: () => send({ type: "list_remote_repos" }),
   clone: (fullName) => send({ type: "clone_repo", full_name: fullName }),
   describeDeletion: (path) => send({ type: "describe_deletion", path }),
@@ -121,9 +143,6 @@ const appBar = new AppBar(document.getElementById("app-bar"), {
 
 const productivity = new Productivity();
 const usage = new UsageMeters(document.getElementById("usage"));
-const otherPcs = new OtherPcs(document.getElementById("other-pcs"), {
-  open: ({ session_id, version }) => send({ type: "carry_open", session_id, version }),
-});
 const modelSwitch = new ModelSwitch(document.querySelectorAll(".model-switch"), (on) =>
   send({ type: "model_switch", on }),
 );
@@ -167,6 +186,7 @@ function render() {
     folded,
     hidden,
     kept,
+    carried,
     today: (name) => productivity.today(name),
     filter: filterBox.value,
   };
@@ -252,7 +272,7 @@ function onMessage(message) {
       usage.set(message);
       break;
     case "carry":
-      otherPcs.set(message);
+      setCarried(message);
       break;
     case "model_power":
       modelSwitch.set(message);
@@ -277,15 +297,11 @@ window.__agentTerminal = {
 setInterval(() => refreshTimes(groups), TIME_REFRESH_MS);
 
 // Narrows the sidebar on every keystroke; Esc empties the box and goes back to the terminal.
-filterBox.addEventListener("input", () => {
-  render();
-  otherPcs.setFilter(filterBox.value);
-});
+filterBox.addEventListener("input", render);
 filterBox.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   event.preventDefault();
   filterBox.value = "";
-  otherPcs.setFilter("");
   render();
   terminals.focusActive();
 });

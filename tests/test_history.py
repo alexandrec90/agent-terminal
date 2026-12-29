@@ -352,8 +352,10 @@ class Rig:
             self.board,
             loop,
             self.messages.append,
-            HistoryLinks(lambda: self.tabs, self.resume),
+            HistoryLinks(lambda: self.tabs, self.resume, lambda _folder: self.elsewhere),
         )
+        # What the user's other PCs saved.
+        self.elsewhere: list[tuple[PastSession, TreeFacts]] = []
         self.handlers = self.history.handlers()
 
     async def resume(self, tab: Tab) -> None:
@@ -423,6 +425,23 @@ class TestShippingState:
         assert [row["session_id"] for row in sent["sessions"]] == ["closed"]
 
     @run
+    async def test_other_pcs_sessions_are_listed_among_this_ones_by_date(rig):
+        write_transcript(rig.settings.claude_home, rig.repository, "here")
+        gone = rig.repository / "gone"
+        facts = TreeFacts(rig.repository, "worktree-gone", "")
+
+        def there(name: str, at: float) -> tuple[PastSession, TreeFacts]:
+            return PastSession("claude", name, gone, at, machine="ML5", version="v"), facts
+
+        rig.elsewhere = [there("later", time.time() + 60), there("here", 2.0), there("old", 1.0)]
+        rig.gh.open[rig.repository] = [make_pr(7, "worktree-gone")]
+        await rig.board.refresh()
+        [sent] = await rig.ask()
+        rows = [(row["session_id"], row["machine"]) for row in sent["sessions"]]
+        assert rows == [("later", "ML5"), ("here", ""), ("old", "ML5")], "this PC's own once"
+        assert sent["sessions"][0]["pr"]["number"] == 7
+
+    @run
     async def test_the_trunk_is_never_looked_up(rig):
         write_transcript(rig.settings.claude_home, rig.repository, "s")
         await rig.ask()
@@ -473,6 +492,8 @@ def test_describe_without_a_repository(tmp_path, settings):
             "last_active": 5.0,
             "title": "",
             "local_client": None,
+            "machine": "",
+            "version": "",
             "tree_name": tmp_path.name,
             "branch": None,
             "ship": "",
@@ -489,13 +510,14 @@ class TestShown:
         async def go():
             rig = Rig(settings, repository, asyncio.get_running_loop())
             shown = rig.handlers["past_sessions_shown"]
-            await shown({"listed": True, "waited_ms": 212, "can_start": True})
+            await shown({"listed": True, "waited_ms": 212, "can_start": True, "other_pcs": 4})
             await shown({"listed": False, "waited_ms": 10000, "can_start": False})
 
         asyncio.run(go())
         start = "new-session dialog: past sessions listed:"
         assert caplog.messages == [
             f"{start} yes, after 212 ms, Start usable: yes",
+            "new-session dialog: sessions of other PCs offered: 4",
             f"{start} no, after 10000 ms, Start usable: no",
         ]
 

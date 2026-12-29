@@ -4,7 +4,8 @@ the fix pass dispatched is the pass's, not the user's, so it is not offered.
 
 Read from the agents' own records, as `prompts.py` does for one tree, and from the files
 the shipping process leaves. A worktree that has been removed is not offered: an agent
-resumes a session only from the folder it ran in.
+resumes a session only from the folder it ran in. The user's other PCs' are listed with
+them, from what those PCs saved (`carry_past.py`).
 """
 
 from __future__ import annotations
@@ -37,6 +38,8 @@ Handler = Callable[[dict[str, Any]], Awaitable[None]]
 
 # Read by `checks/page_link.py`.
 LISTED_LINE = "new-session dialog: past sessions listed: %s, after %d ms, Start usable: %s"
+# Read by `checks/other_pcs.py`.
+OFFERED_LINE = "new-session dialog: sessions of other PCs offered: %d"
 
 # The newest this many are offered. Each costs a read of its transcript's tail, and a
 # project's main checkout can hold hundreds.
@@ -59,6 +62,9 @@ class PastSession:
     title: str = ""
     # A Claude Code session a local tab started reopens as one (`local_sessions.py`).
     local_client: str | None = None
+    # The other PC of the user's that saved it, and which state of it. Empty for one here.
+    machine: str = ""
+    version: str = ""
 
 
 # --- the folders and the sessions in them ---
@@ -287,6 +293,9 @@ class HistoryLinks:
     tabs: Callable[[], list[Tab]]
     # Opens a tab, or goes to the one that already has its session.
     resume: Callable[[Tab], Awaitable[None]]
+    # The sessions of a folder that the user's other PCs saved and no tab has open.
+    # Blocking.
+    elsewhere: Callable[[Path], list[tuple[PastSession, TreeFacts]]] = lambda _folder: []
 
 
 class SessionHistory:
@@ -319,6 +328,8 @@ class SessionHistory:
         listed = "yes" if message["listed"] else "no"
         usable = "yes" if message["can_start"] else "no"
         log.info(LISTED_LINE, listed, int(message["waited_ms"]), usable)
+        if message.get("other_pcs"):
+            log.info(OFFERED_LINE, int(message["other_pcs"]))
 
     async def _sessions(self, folder: Path, open_ids: set[str]) -> list[PastSession]:
         return await self._loop.run_in_executor(
@@ -334,6 +345,11 @@ class SessionHistory:
         sessions = await self._sessions(folder, open_ids)
         run = self._loop.run_in_executor
         facts = await run(None, lambda: [read_tree_facts(s.tree) for s in sessions])
+        here = {session.session_id for session in sessions}
+        for session, fact in await run(None, self._links.elsewhere, folder):
+            if session.session_id not in here:
+                sessions.append(session)
+                facts.append(fact)
         self._send(requested, sessions, facts, await run(None, self._deployed, facts))
         before = [self._board.pr_for(f.repository, f.branch) for f in facts]
         await self._board.look_up_branches((f.repository, f.branch) for f in facts)
@@ -351,6 +367,7 @@ class SessionHistory:
         deployed: dict[str, bool],
     ) -> None:
         rows = [describe(s, f, self._board, deployed) for s, f in zip(sessions, facts, strict=True)]
+        rows.sort(key=lambda row: row["last_active"], reverse=True)
         self._emit({"type": "past_sessions", "requested": requested, "sessions": rows})
 
     async def _on_resume(self, message: dict[str, Any]) -> None:

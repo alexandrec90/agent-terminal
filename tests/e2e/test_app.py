@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -630,7 +631,7 @@ def test_the_filter_keeps_a_named_group_whole_and_others_to_their_matches(tmp_pa
             "   prs: [{title: 'Teach the agent'}, {title: 'Other'}]},"
             "  {path: 'c', name: 'notes', tabs: [tab(4, 'Shopping')], prs: []},"
             "  {path: 'd', name: 'untitled', tabs: [{id: 5, title: '', agent: 'codex'}], prs: []},"
-            " ];"
+            " ].map(e => ({...e, carried: []}));"
             " const shape = (q) => m.filterGroups(entries, q).map(e =>"
             "  [e.name, e.tabs.map(t => t.id), e.prs.map(p => p.title)]);"
             " return {agent: shape('Agent'), blank: shape('   ').length, codex: shape('codex'),"
@@ -1899,7 +1900,7 @@ def test_a_group_heading_counts_its_projects_day(tmp_path):
 CARRIED = "11111111-2222-3333-4444-555555555555"
 
 
-def leave_a_session(app: App) -> None:
+def leave_a_session(app: App, closed: bool = False) -> None:
     """What another PC leaves of a session in a worktree with an uncommitted file. That PC
     has the project at this same path, so its worktree is cut here and then removed."""
     alpha = app.projects / "alpha"
@@ -1926,7 +1927,8 @@ def leave_a_session(app: App) -> None:
         known = Carrier(Settings(claude_home=Path(home)), store, "DESKTOP-ML5").save(tab, None)
         assert known is not None
         index = Path(home) / "index.json"
-        index.write_text(index_text("DESKTOP-ML5", [known.entry], []), encoding="utf-8")
+        entry = replace(known.entry, closed=closed)
+        index.write_text(index_text("DESKTOP-ML5", [entry], []), encoding="utf-8")
         store.put({"machines/DESKTOP-ML5.json": index})
     git(alpha, "worktree", "remove", "--force", str(tree))
     git(alpha, "branch", "-D", "calm")
@@ -1934,10 +1936,13 @@ def leave_a_session(app: App) -> None:
 
 def test_another_pcs_session_opens_here_with_its_worktree(tmp_path):
     async def body(app: App, window: Window) -> None:
-        row = f'#other-pcs [data-session="{CARRIED}"]'
+        row = f'[data-project="alpha"] [data-session="{CARRIED}"]'
         await window.wait(f"!!document.querySelector({json.dumps(row)})", "the other PC's tab")
         said = await window.js(f"document.querySelector({json.dumps(row)}).textContent")
-        assert "From the desk" in said and "alpha · ML5" in said
+        assert "From the desk" in said and "on ML5" in said
+        close = "!!document.querySelector('[data-project=\"alpha\"] .group-close')"
+        assert await window.js(close) is False, "nothing of this PC's to close"
+        assert await window.js("document.querySelector('#other-pcs').hidden"), "nothing to say"
         await window.click(row)
         await window.wait("window.__agentTerminal.tabs().length === 1", "the tab here")
         [tab] = await window.tabs()
@@ -1949,9 +1954,51 @@ def test_another_pcs_session_opens_here_with_its_worktree(tmp_path):
         assert CARRIED in launch["argv"]
         tree = app.projects / "alpha" / ".claude" / "worktrees" / "calm"
         assert (tree / "draft.txt").read_text(encoding="utf-8") == "draft\n"
-        assert await window.js("document.querySelector('#other-pcs').hidden"), "open here now"
+        gone = f"!document.querySelector({json.dumps(row)})"
+        await window.wait(gone, "the other PC's row to go, as it is open here now")
 
     scenario(tmp_path, body, before=leave_a_session)
+
+
+def test_a_session_another_pc_closed_is_resumed_from_its_groups_plus(tmp_path):
+    async def body(app: App, window: Window) -> None:
+        await open_tab(window, "alpha")
+        await window.click('[data-project="alpha"] .group-add')
+        row = f".past-session[data-session='{CARRIED}']"
+        await window.wait(f"!!document.querySelector({json.dumps(row)})", "the closed session")
+        said = await window.js(f"document.querySelector({json.dumps(row)}).textContent")
+        assert "From the desk" in said and "on ML5" in said
+        await window.js(f"document.querySelector({json.dumps(row)}).click()")
+        await window.wait("window.__agentTerminal.tabs().length === 2", "the tab here")
+        assert CARRIED in {tab["session_id"] for tab in await window.tabs()}
+        tree = app.projects / "alpha" / ".claude" / "worktrees" / "calm"
+        assert (tree / "draft.txt").read_text(encoding="utf-8") == "draft\n"
+
+    scenario(tmp_path, body, before=lambda app: leave_a_session(app, closed=True))
+
+
+def test_other_pcs_sessions_are_grouped_filtered_and_kept_from_hidden_groups(tmp_path):
+    async def body(_app: App, window: Window) -> None:
+        result = await window.js(
+            "import('./sidebar.js').then(m => {"
+            " const there = (id, name) => ({session_id: id, title: 'T' + id, machine: 'ML5',"
+            "  project: name, project_path: name});"
+            " const tabs = [{id: 1, title: 'Mine', agent: 'claude', project: 'a',"
+            "  project_path: 'a'}];"
+            " const prs = [{repo: 'b', project: 'b', title: 'P'}];"
+            " const carried = [there(1, 'b'), there(2, 'a'), there(3, 'c')];"
+            " const shown = m.visibleGroups(tabs, prs, new Set(['b', 'c']), [], [], carried);"
+            " const shape = (list) => list.map(e =>"
+            "  [e.name, e.tabs.length, e.carried.map(s => s.session_id), e.prs.length]);"
+            " return {all: shape(shown), pc: shape(m.filterGroups(shown, 'ml5')),"
+            "  one: shape(m.filterGroups(shown, 't3')), closable: shown.map(m.closable)}; })"
+        )
+        assert result["all"] == [["a", 1, [2], 0], ["b", 0, [1], 0], ["c", 0, [3], 0]]
+        assert result["pc"] == [["a", 0, [2], 0], ["b", 0, [1], 0], ["c", 0, [3], 0]]
+        assert result["one"] == [["c", 0, [3], 0]]
+        assert result["closable"] == [True, False, False]
+
+    scenario(tmp_path, body)
 
 
 def test_a_second_launch_hands_over_instead_of_doubling(tmp_path):

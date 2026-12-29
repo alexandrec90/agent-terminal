@@ -1,5 +1,5 @@
 // The sessions a group's "+" offers to bring back: those on disk in the project's folders
-// that no tab has open. Titles are what the user typed, so they only ever go in as text.
+// that no tab has open, and those the user's other PCs saved. Titles are what the user typed, so they only ever go in as text.
 
 import { icon } from "./icons.js";
 import { prChipFace, shipChip, span } from "./sidebar.js";
@@ -21,6 +21,7 @@ export function ago(seconds) {
 
 export function sessionMeta(session, now) {
   const parts = [AGENT_NAMES[session.agent] ?? session.agent];
+  if (session.machine) parts.push(`on ${session.machine}`);
   parts.push(session.branch ?? session.tree_name);
   parts.push(ago(Math.max(0, now - session.last_active)));
   return parts.join(" · ");
@@ -60,7 +61,8 @@ export function renderPastSession(session, now, resume) {
   row.dataset.session = session.session_id;
   const title = session.title || untitled(session);
   // The full title first, as CSS may cut it to "...", then where the session ran.
-  row.title = `${title}\n${session.tree}`;
+  const where = session.machine ? `${session.tree} on ${session.machine}` : session.tree;
+  row.title = `${title}\n${where}`;
   const main = span("tab-main", "");
   main.append(span("tab-title", title), span("tab-meta", sessionMeta(session, now)));
   const chips = stateChips(session);
@@ -125,15 +127,17 @@ export class PastSessions {
   // The backend's list; it may come twice, the second time with what GitHub said.
   set(message) {
     if (message.requested !== this.fixed?.path) return;
-    if (this.sessions === null) this.report(true);
+    const elsewhere = message.sessions.filter((session) => session.machine).length;
+    if (this.sessions === null) this.report(true, elsewhere);
     this.render(message.sessions);
   }
 
   // What the user sees, for the app's log: once the list is in, and once when it is not
   // after `STUCK_MS`. Said over a lost connection, it is sent when that is back.
-  report(listed) {
+  report(listed, otherPcs = 0) {
     this.requests.pastShown({
       listed,
+      other_pcs: otherPcs,
       waited_ms: Math.round(performance.now() - this.openedAt),
       can_start: this.view.canStart(),
     });
@@ -147,7 +151,9 @@ export class PastSessions {
   render(sessions) {
     this.sessions = sessions;
     const resume = (session) => {
-      this.requests.resume({ path: this.fixed.path, session_id: session.session_id });
+      // Another PC's is not on this disk to resume: it is brought here first.
+      if (session.machine) this.requests.openCarried(session);
+      else this.requests.resume({ path: this.fixed.path, session_id: session.session_id });
       this.close();
     };
     renderPastSessions(this.list, sessions, Date.now() / 1000, resume, this.agent());

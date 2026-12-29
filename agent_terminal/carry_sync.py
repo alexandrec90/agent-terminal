@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from agent_terminal import attention, carry, carry_store
+from agent_terminal import attention, carry, carry_past, carry_store
 from agent_terminal.carry import AHEAD, BEHIND, SAME, Carrier, CarryError, Entry, Known
 from agent_terminal.carry_rounds import POLL_SECONDS, Rounds
 from agent_terminal.carry_shelf import Shelf
@@ -31,6 +31,8 @@ log = logging.getLogger(__name__)
 
 # How long a tab's start waits to hear whether its session went on elsewhere.
 ASK_SECONDS = 12.0
+# Read by `checks/other_pcs.py`.
+SHOWN_LINE = "other PCs' sessions shown: %d, under their projects: %d"
 FAILURES = (CarryError, Diverged, GitError, StoreError, OSError)
 
 Handler = Callable[[dict[str, Any]], Awaitable[None]]
@@ -53,6 +55,11 @@ class CarryLinks:
     restart: Callable[[LiveTab], Awaitable[None]]
 
 
+async def log_shown(message: dict[str, Any]) -> None:
+    """What the page's sidebar shows of the other PCs, whenever it changes."""
+    log.info(SHOWN_LINE, int(message["sessions"]), int(message["grouped"]))
+
+
 class CarrySync:
     """One per app. Does nothing while no place is set to keep sessions."""
 
@@ -72,10 +79,15 @@ class CarrySync:
         self.shelf = Shelf(settings, place, name, links.tabs, self._changed)
         self.carrier = Carrier(settings, place, name)
         self.rounds = Rounds(
-            self.shelf, self.carrier, settings.claude_home, links.live, links.active_id
+            self.shelf,
+            self.carrier,
+            settings.claude_home,
+            links.live,
+            links.active_id,
+            lambda: carry_past.to_save(settings, list(links.tabs()), dict(self.shelf.known)),
         )
-        # Sessions on their way here, by id.
-        self._opening: set[str] = set()
+        # Sessions on their way here, by id, each as a line for the page.
+        self._opening: dict[str, str] = {}
 
     def stop(self) -> None:
         """Save nothing more."""
@@ -90,6 +102,7 @@ class CarrySync:
             "carry_open": self._on_open,
             "carry_take": self._on_take,
             "carry_copy": self._on_copy,
+            "carry_shown": log_shown,
         }
 
     def tab_fields(self, tab: Tab) -> dict[str, Any]:
@@ -112,6 +125,7 @@ class CarrySync:
             "machine": carry.short_name(entry.machine),
             "title": tab.get("title") or tab["agent"],
             "project": tab["project"],
+            "project_path": tab["project_path"],
             "updated_at": tab.get("updated_at") or tab["created_at"],
             "working": entry.session_id in self.shelf.working.get(entry.machine, set()),
             "left_behind": entry.left_behind,
@@ -124,13 +138,18 @@ class CarrySync:
         self._send()
 
     def _send(self, error: str = "") -> None:
+        rows = self.rows()
+        # One with a row says so there; one from the dialog's list has none.
+        listed = {row["session_id"] for row in rows}
+        opening = [text for one, text in self._opening.items() if one not in listed]
         self._links.emit(
             {
                 "type": "carry",
                 "on": self.on,
                 "problem": self.shelf.problem,
                 "error": error,
-                "sessions": self.rows(),
+                "opening": opening,
+                "sessions": rows,
             }
         )
 
@@ -167,7 +186,8 @@ class CarrySync:
         """Open the tab `fetch` makes of an entry, saying so meanwhile, or why it failed."""
         if entry.session_id in self._opening:
             return
-        self._opening.add(entry.session_id)
+        title, name = entry.tab.get("title") or "a session", carry.short_name(entry.machine)
+        self._opening[entry.session_id] = f"Opening {title} from {name}…"
         self._send()
         error = ""
         try:
@@ -176,7 +196,7 @@ class CarrySync:
             log.warning("could not open %s from %s: %s", entry.session_id, entry.machine, exc)
             error = f"Could not open {entry.tab.get('title') or 'it'}: {exc}"
         finally:
-            self._opening.discard(entry.session_id)
+            del self._opening[entry.session_id]
             self._send(error)
 
     async def _take_or_copy(self, entry: Entry) -> Tab:

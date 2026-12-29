@@ -1,0 +1,22 @@
+# An acceptance check (devkit's `scripts/acceptance.py`, `.claude/rules/local-e2e.md`).
+#
+# The app logs each tab it closes, how many of the other PCs' sessions the sidebar then
+# shows, and each closed session it leaves out though another PC still has it open. One
+# that came back shows as that count going up within a minute of the close.
+
+request = "I opened a tab that was started on ML5 - \"google maps route...\". I closed it here. But it showed up again."
+symptom = "2026-12-29 on alex-pc: the tab was closed at 15:17:18, and at 15:17:26 the sidebar's count of other PCs' sessions went from 15 to 16."
+asked = "2026-12-29"
+on = "alex-pc"
+# Nothing to judge until the owner closes a tab here that another PC still has open.
+case = "closed_here_open_elsewhere"
+
+run = [
+  '"{python}" "{checkout}\checks\other_pcs.py" "{home}\AppData\Local\AgentTerminal\agent-terminal.log"',
+]
+
+[measure.closed_here_open_elsewhere]
+min = 1
+
+[measure.came_back_after_closing]
+max = 0

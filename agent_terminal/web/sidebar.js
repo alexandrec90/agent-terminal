@@ -32,14 +32,14 @@ const CHECK_ICON = { passing: "check", failing: "failing", pending: "pending", n
 
 function group(groups, path, name) {
   if (!groups.has(path)) {
-    groups.set(path, { path, name, tabs: [], prs: [] });
+    groups.set(path, { path, name, tabs: [], carried: [], prs: [] });
   }
   return groups.get(path);
 }
 
 // `kept` is the groups that stay with no tab in them, `{path, name}` each: only a
-// group's own close removes one.
-export function groupItems(tabs, prs, order = [], kept = []) {
+// group's own close removes one. `carried` is the sessions open on the user's other PCs.
+export function groupItems(tabs, prs, order = [], kept = [], carried = []) {
   const groups = new Map();
   for (const tab of tabs) {
     group(groups, tab.project_path, tab.project).tabs.push(tab);
@@ -49,6 +49,10 @@ export function groupItems(tabs, prs, order = [], kept = []) {
   }
   for (const entry of kept) {
     group(groups, entry.path, entry.name);
+  }
+  // Last, so a project only another PC has open comes after this one's.
+  for (const session of carried) {
+    group(groups, session.project_path, session.project).carried.push(session);
   }
   const rank = (entry) => {
     const index = order.indexOf(entry.path);
@@ -86,7 +90,7 @@ function lastUpdated(tab) {
   return tab.updated_at ?? tab.created_at;
 }
 
-function timeLabel(tab) {
+export function timeLabel(tab) {
   const at = lastUpdated(tab);
   const label = span("tab-time", timeAgo(at, Date.now() / 1000));
   label.dataset.at = at;
@@ -240,7 +244,8 @@ function statusWord(tab) {
 //
 // The box under the meters narrows the sidebar as the user types. A group whose name
 // matches shows whole; any other shows only its tabs and PRs whose titles match, and goes
-// when none does. Matching ignores case and the box's outer spaces.
+// when none does. Another PC's session matches by that PC's name too. Matching ignores case
+// and the box's outer spaces.
 
 export function needleOf(query) {
   return (query ?? "").trim().toLowerCase();
@@ -257,8 +262,10 @@ export function filterGroups(entries, query) {
   return entries.flatMap((entry) => {
     if (has(entry.name)) return [entry];
     const tabs = entry.tabs.filter((tab) => has(tabName(tab)));
+    const carried = entry.carried.filter((one) => has(one.title) || has(one.machine));
     const prs = entry.prs.filter((pr) => has(pr.title));
-    return tabs.length || prs.length ? [{ ...entry, tabs, prs }] : [];
+    const matches = tabs.length || carried.length || prs.length;
+    return matches ? [{ ...entry, tabs, carried, prs }] : [];
   });
 }
 
@@ -277,7 +284,7 @@ export function matchRanges(text, needle) {
 }
 
 // `span(className, text)` with each match of `needle` in a <mark>.
-function marked(className, text, needle) {
+export function marked(className, text, needle) {
   const element = span(className, "");
   let from = 0;
   for (const [start, end] of matchRanges(text, needle)) {
@@ -523,6 +530,7 @@ function headButton(className, iconName, label, onClick) {
 function foldedSummary(entry) {
   const parts = [];
   if (entry.tabs.length) parts.push(`${entry.tabs.length}`);
+  if (entry.carried.length) parts.push(`${entry.carried.length} elsewhere`);
   if (entry.prs.length) parts.push(`${entry.prs.length} PR`);
   const summary = span("group-count", parts.join(" · "));
   if (entry.tabs.some((tab) => !tab.parked && needsInput(tab))) {
@@ -551,9 +559,14 @@ export function todayBadge(name, today) {
   return badge;
 }
 
-// A group with neither a tab nor a PR has nothing to fold: its heading is not a toggle.
+// A group with nothing under its heading has nothing to fold: the heading is not a toggle.
 export function foldable(entry) {
-  return entry.tabs.length > 0 || entry.prs.length > 0;
+  return entry.tabs.length > 0 || entry.carried.length > 0 || entry.prs.length > 0;
+}
+
+// Another PC's tabs are closed on that PC, so a group with nothing else has no close.
+export function closable(entry) {
+  return entry.tabs.length > 0 || entry.prs.length > 0 || entry.carried.length === 0;
 }
 
 function renderHead(entry, folded, actions, view) {
@@ -581,8 +594,10 @@ function renderHead(entry, folded, actions, view) {
     : `Remove ${entry.name}`;
   head.append(
     headButton("group-add", "add", `New session in ${entry.name}`, () => actions.newInFolder(entry)),
-    headButton("group-close", "close", closeLabel, () => actions.closeGroup(entry)),
   );
+  if (closable(entry)) {
+    head.append(headButton("group-close", "close", closeLabel, () => actions.closeGroup(entry)));
+  }
   return head;
 }
 
@@ -599,6 +614,7 @@ function renderGroup(entry, paths, view, actions) {
   if (!folded) {
     section.append(
       ...entry.tabs.map((tab) => renderTab(tab, entry.tabs, view, actions)),
+      ...entry.carried.map((session) => actions.carriedRow(session)),
       ...entry.prs.map((pr) => renderPr(pr, view, actions)),
     );
   }
@@ -613,20 +629,23 @@ function noMatches(query) {
 }
 
 // A hidden group stays hidden only while it holds nothing but PRs: a session opened there
-// brings it back. A kept group is never hidden: closing one is what stops keeping it.
-export function visibleGroups(tabs, prs, hidden, order = [], kept = []) {
-  return groupItems(tabs, prs, order, kept).filter(
-    (entry) => entry.tabs.length || !hidden.has(entry.path),
-  );
+// brings it back. A kept group is never hidden: closing one is what stops keeping it. One
+// with another PC's sessions shows those alone, as nothing else says they are open.
+export function visibleGroups(tabs, prs, hidden, order = [], kept = [], carried = []) {
+  return groupItems(tabs, prs, order, kept, carried).flatMap((entry) => {
+    if (entry.tabs.length || !hidden.has(entry.path)) return [entry];
+    return entry.carried.length ? [{ ...entry, prs: [] }] : [];
+  });
 }
 
 // `view` says what is on stage: the active tab, any PR being reviewed over it, which groups
 // are folded (a Set of paths), which are hidden, and which are kept with no tab
-// (`{path, name}` each), `today(name)`, a project's counts for today, and `filter`, what
-// the user typed in the filter box. `order` is how the user arranged them.
+// (`{path, name}` each), `today(name)`, a project's counts for today, `carried`, the
+// sessions open on the user's other PCs, and `filter`, what the user typed in the filter
+// box. `order` is how the user arranged them.
 export function renderSidebar(container, tabs, prs, view, actions, order = []) {
   const scroll = container.scrollTop;
-  const entries = visibleGroups(tabs, prs, view.hidden, order, view.kept ?? []);
+  const entries = visibleGroups(tabs, prs, view.hidden, order, view.kept ?? [], view.carried);
   // Every group's path, shown or not, so a group dragged while filtering keeps the rest
   // where they were.
   const paths = entries.map((entry) => entry.path);

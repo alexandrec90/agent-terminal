@@ -3,6 +3,8 @@ each lists, saves and takes up."""
 
 import asyncio
 import json
+import os
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
@@ -12,12 +14,12 @@ from typing import Any
 import pytest
 from two_pcs import DESK, LAPTOP, SESSION, TwoPcs
 
-from agent_terminal import carry_rounds
+from agent_terminal import carry_rounds, carry_shelf
 from agent_terminal.attention import IDLE, WORKING
 from agent_terminal.carry_rounds import Rounds, look
 from agent_terminal.carry_shelf import Shelf, heads, load_known, save_known
 from agent_terminal.carry_store import StoreError
-from agent_terminal.carry_sync import CarryLinks, CarrySync
+from agent_terminal.carry_sync import CarryLinks, CarrySync, log_shown
 from agent_terminal.gitinfo import GitError
 from agent_terminal.settings import Settings
 from agent_terminal.store import Tab
@@ -217,10 +219,98 @@ def test_a_tab_closed_away_still_tells_the_pc_that_is_behind(run):
         assert "from the cafe" in pcs.transcript().read_text()
         pcs.go_to(LAPTOP)
         await laptop.round()
-        assert laptop.shelf.own_entries() == [], "the desk has it now"
+        [entry] = laptop.shelf.own_entries()
+        assert entry.closed, "still there to resume, once the desk closes it too"
         [row] = laptop.sync.rows()
         await laptop.ask("carry_open", session_id=SESSION, version=row["version"])
         assert laptop.tabs[0].session_id == SESSION
+
+    run(body)
+
+
+def test_a_session_closed_there_is_offered_by_its_group_here_and_opens(run):
+    async def body(pcs: TwoPcs) -> None:
+        desk = Pc(pcs, DESK, [pcs.tab()])
+        await desk.round()
+        desk.close_all()
+        await desk.round()
+        assert desk.shelf.past(pcs.repo) == [], "its own are on its disk"
+        pcs.go_to(LAPTOP)
+        laptop = Pc(pcs, LAPTOP, [])
+        await laptop.round()
+        assert laptop.sync.rows() == [], "open nowhere"
+        assert laptop.shelf.past(pcs.base) == [], "another folder's group"
+        [(session, facts)] = laptop.shelf.past(pcs.repo)
+        assert (session.session_id, session.title, session.machine) == (SESSION, "Otters", "ML5")
+        assert (session.tree, facts.repository, facts.branch) == (pcs.tree, pcs.repo, "calm")
+        await laptop.ask("carry_open", session_id=SESSION, version=session.version)
+        assert laptop.tabs[0].session_id == SESSION and pcs.tree.is_dir()
+        assert any(m.get("opening") == ["Opening Otters from ML5…"] for m in laptop.messages)
+        assert laptop.last()["opening"] == []
+        assert laptop.shelf.past(pcs.repo) == [], "open here now"
+
+    run(body)
+
+
+def test_a_session_no_tab_ever_had_is_saved_for_the_others(run):
+    async def body(pcs: TwoPcs) -> None:
+        an_hour_ago = time.time() - 3600
+        os.utime(pcs.transcript(), (an_hour_ago, an_hour_ago))
+        desk = Pc(pcs, DESK, [])
+        await desk.round()
+        assert desk.shelf.own_entries() == [], "not as the app starts"
+        desk.rounds.past_at = LONG_AGO
+        await desk.round()
+        [entry] = desk.shelf.own_entries()
+        assert entry.closed and entry.tab["updated_at"] == pytest.approx(an_hour_ago)
+        desk.rounds.past_at = LONG_AGO
+        await desk.round()
+        assert desk.shelf.own_entries() == [entry], "saved once"
+
+    run(body)
+
+
+def test_a_side_closed_there_calls_for_nothing_here(run):
+    async def body(pcs: TwoPcs) -> None:
+        desk, laptop = await carried_away(pcs)
+        laptop.close_all()
+        await laptop.round()
+        pcs.go_to(DESK)
+        pcs.say("from the desk again")
+        await desk.round()
+        assert desk.carried(desk.tabs[0]) is None
+
+    run(body)
+
+
+def test_a_tab_closed_just_before_the_app_is_not_left_listed_as_open(run, monkeypatch, caplog):
+    async def body(pcs: TwoPcs) -> None:
+        desk = Pc(pcs, DESK, [pcs.tab()])
+        await desk.shelf.finish()
+        assert pcs.store.indexes() == {}, "it never read the others, so it has no say"
+        await desk.round()
+        desk.close_all()
+        await desk.shelf.finish()
+        [entry] = json.loads(pcs.store.indexes()[DESK])["entries"]
+        assert entry["closed"]
+
+        async def never(_working: object) -> bool:
+            return await asyncio.Event().wait()
+
+        monkeypatch.setattr(carry_shelf, "FINISH_SECONDS", 0)
+        monkeypatch.setattr(desk.shelf, "publish", never)
+        await desk.shelf.finish()
+        assert "before the other PCs could be told" in caplog.text
+
+    run(body)
+
+
+def test_what_the_page_shows_of_the_other_pcs_is_logged(run, caplog):
+    async def body(pcs: TwoPcs) -> None:
+        caplog.set_level("INFO", logger="agent_terminal.carry_sync")
+        assert Pc(pcs, DESK, []).sync.handlers()["carry_shown"] is log_shown
+        await log_shown({"type": "carry_shown", "sessions": 17, "grouped": 17})
+        assert "other PCs' sessions shown: 17, under their projects: 17" in caplog.messages
 
     run(body)
 

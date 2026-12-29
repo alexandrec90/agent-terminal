@@ -180,12 +180,17 @@ same paths on every PC.
 
 | The sidebar shows | Do |
 | --- | --- |
-| **Other PCs**, under the groups | Click a session to open it here |
+| a muted tab with *on …*, in its project's group | It is open on that PC, asleep there or not. Click it to open it here. Close it on that PC to be rid of it |
 | a tab with *continued on …* | Click the chip, or just wake the tab: it picks up what the other PC did |
 | a tab with *also changed on …* | You went on with it in both places. Click the chip to open the other side as a second tab, in a worktree and branch of its own. Nothing is overwritten |
 
 A session is saved a few seconds after each turn ends, so shut a laptop once its agents
 have stopped. An agent cut off mid-turn arrives as of its last finished turn.
+
+A group's **+** lists the sessions your other PCs closed along with this one's, marked
+*on …*. While the app runs, each PC saves its Claude sessions of the last 30 days, one
+every few seconds, and keeps them for the others for 60. One over 50 MB, or whose worktree
+is gone, is left out unless a tab had it open.
 
 What does not travel: files git ignores (`.env`, build output), the uncommitted files of a
 tab in a project's own checkout rather than a worktree, which changes were staged, and
@@ -307,6 +312,7 @@ agent_terminal/              the app
   manager.py                 the tabs, and every change the page can ask for
   carry_sync.py              the sessions of your other PCs, and taking one up here
   carry_shelf.py             where each session stands on each PC; carry_rounds.py saves them
+  carry_past.py              the closed sessions each PC saves for, and offers from, the others
   carry.py                   saving one session and putting it back on another PC
   carry_work.py              its worktree as a git commit; carry_transcript.py its words
   carry_store.py             the PC that keeps them, over SFTP

@@ -1,0 +1,22 @@
+# An acceptance check (devkit's `scripts/acceptance.py`, `.claude/rules/local-e2e.md`).
+#
+# The app logs how many of the other PCs' sessions the sidebar shows, and how many of them
+# under their own project, and how many the dialog a group's "+" opens offers to resume.
+
+request = "There's a bunch under \"other PCs\". Those should be grouped under their respective projects. When I add a new tab to a group, I only see the local sessions under resume history. Is it possible to show history for all PCs?"
+symptom = "2026-12-29, on alex-pc: 17 sessions of ML5 in one Other PCs list under the groups, and a group's + offered only the sessions on alex-pc."
+asked = "2026-12-29"
+on = "alex-pc"
+# Nothing to judge until the owner opens the dialog in a project another PC has closed
+# sessions of, and that PC has run the version that saves them.
+case = "dialogs_offering_other_pcs"
+
+run = [
+  '"{python}" "{checkout}\checks\other_pcs.py" "{home}\AppData\Local\AgentTerminal\agent-terminal.log"',
+]
+
+[measure.dialogs_offering_other_pcs]
+min = 1
+
+[measure.sessions_outside_their_project]
+max = 0

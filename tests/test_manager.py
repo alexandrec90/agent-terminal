@@ -581,6 +581,31 @@ def test_switch_view_marks_both_ends_seen():
     assert switch_view(tabs, "b", "d") == "d"
     assert tabs[3].attention == NEEDS_INPUT
     assert switch_view(tabs, None, None) is None
+    assert switch_view(tabs, "b", "c", show=False) == "b"
+    assert tabs[2].attention == FINISHED, "not gone to, so not read"
+    assert switch_view(tabs, None, "c", show=False) == "c", "nothing on screen to stay on"
+
+
+@run
+async def test_a_tab_opened_without_showing_it_starts_and_leaves_the_user_where_they_are(rig):
+    await rig.hello()
+    mine = await rig.create()
+    links = carry_links(rig.manager, rig.messages.append)
+    asked = links.moves()
+    fetched = make_saved_tab(str(rig.repo), id="fetched", session_id="s-1")
+    await links.open(fetched, False)
+    assert ids(rig) == [mine["id"], "fetched"]
+    assert rig.state()["active_id"] == mine["id"]
+    assert len(rig.processes) == 2, "it resumes all the same"
+    await links.open(fetched, False)
+    assert rig.state()["active_id"] == mine["id"], "nor once it is already open"
+    assert links.moves() == asked, "the app's doing, not the user's"
+    await rig.manager.handle({"type": "toggle_park", "id": "fetched"})
+    assert links.moves() == asked, "no move either"
+    await rig.manager.handle({"type": "activate", "id": mine["id"]})
+    assert links.moves() == asked + 1, "even to the tab already on screen"
+    await links.open(fetched, True)
+    assert rig.state()["active_id"] == "fetched"
 
 
 @run
@@ -1499,6 +1524,9 @@ def test_a_page_error_reaches_the_log(tmp_path, caplog):
     assert [r.getMessage() for r in caplog.records if r.name == module.log.name] == [
         "page error: boom\nat app.js:1:2"
     ]
+    caplog.clear()
+    asyncio.run(module.log_page_error({}))
+    assert caplog.messages == ["page error: unknown error"]
 
 
 def ids(rig: Rig) -> list[str]:

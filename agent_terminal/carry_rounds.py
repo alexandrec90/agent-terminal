@@ -60,8 +60,10 @@ class CarryLinks:
     redraw: Callable[[], None]
     saved: Callable[[], None]
     emit: Callable[[dict[str, Any]], None]
-    # Opens a tab, or goes to the one that already has its session.
-    open: Callable[[Tab], Awaitable[None]]
+    # How many times the user has gone to a tab, or asked for one.
+    moves: Callable[[], int]
+    # Opens a tab, or finds the one that already has its session, and goes to it if told to.
+    open: Callable[[Tab, bool], Awaitable[None]]
     # Ends an idle tab's process and starts it again, through `before_start`.
     restart: Callable[[LiveTab], Awaitable[None]]
     # Closes a tab, as its own "x" does.

@@ -19,7 +19,7 @@ from agent_terminal.attention import IDLE, WORKING
 from agent_terminal.carry_rounds import CarryLinks, Rounds, look
 from agent_terminal.carry_shelf import Shelf, heads, load_known, save_known
 from agent_terminal.carry_store import StoreError
-from agent_terminal.carry_sync import CarrySync, log_shown
+from agent_terminal.carry_sync import OPENED_LINE, CarrySync, log_shown
 from agent_terminal.gitinfo import GitError
 from agent_terminal.settings import Settings
 from agent_terminal.store import Tab
@@ -36,14 +36,17 @@ class Pc:
         self.messages: list[dict[str, Any]] = []
         self.restarted: list[Any] = []
         self.saves = 0
+        self.active_id: str | None = None
+        self.moves = 0
         self.show(*tabs)
         links = CarryLinks(
             tabs=lambda: self.tabs,
             live=lambda: self.live,
-            active_id=lambda: None,
+            active_id=lambda: self.active_id,
             redraw=lambda: None,
             saved=self.note_save,
             emit=self.messages.append,
+            moves=lambda: self.moves,
             open=self.open,
             restart=self.restart,
             close=self.close,
@@ -63,9 +66,11 @@ class Pc:
     def note_save(self) -> None:
         self.saves += 1
 
-    async def open(self, tab: Tab) -> None:
+    async def open(self, tab: Tab, show: bool) -> None:
         self.tabs.append(tab)
         self.show(tab)
+        if show:
+            self.active_id = tab.id
 
     async def close(self, tab: Tab) -> None:
         self.tabs.remove(tab)
@@ -137,6 +142,40 @@ def test_the_other_pcs_tab_is_listed_and_opens_here(run):
         [tab] = laptop.tabs
         assert tab.session_id == SESSION and tab.carried and pcs.tree.is_dir()
         assert laptop.last()["sessions"] == [], "open here now"
+
+    run(body)
+
+
+@pytest.mark.parametrize(
+    ("moves", "asked_again", "shown"), [(0, False, True), (1, False, False), (1, True, True)]
+)
+def test_a_session_slow_to_come_is_gone_to_only_if_the_user_stayed(
+    run, caplog, monkeypatch, moves, asked_again, shown
+):
+    async def body(pcs: TwoPcs) -> None:
+        caplog.set_level("INFO", logger="agent_terminal.carry_sync")
+        desk = Pc(pcs, DESK, [pcs.tab()])
+        await desk.round()
+        pcs.go_to(LAPTOP)
+        laptop = Pc(pcs, LAPTOP, [])
+        await laptop.round()
+        [row] = laptop.sync.rows()
+        laptop.active_id = "mine"
+        ask = {"session_id": SESSION, "version": row["version"]}
+        fetch = laptop.sync._take_or_copy
+
+        async def slow(entry: Any) -> Tab:
+            laptop.moves += moves
+            if asked_again:
+                await laptop.ask("carry_open", **ask)
+            return await fetch(entry)
+
+        monkeypatch.setattr(laptop.sync, "_take_or_copy", slow)
+        await laptop.ask("carry_open", **ask)
+        [tab] = laptop.tabs
+        assert tab.session_id == SESSION, "opened either way"
+        assert laptop.active_id == (tab.id if shown else "mine")
+        assert OPENED_LINE % (not shown, False) in caplog.messages
 
     run(body)
 
@@ -283,7 +322,7 @@ def test_a_tab_closed_from_another_pc_closes_once_and_can_be_opened_again(run):
         pcs.go_to(DESK)
         await desk.round()
         assert desk.tabs == []
-        await desk.open(pcs.tab())
+        await desk.open(pcs.tab(), True)
         again = Pc(pcs, DESK, desk.tabs)
         await again.round()
         await again.round()

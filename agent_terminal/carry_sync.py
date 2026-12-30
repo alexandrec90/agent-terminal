@@ -30,8 +30,9 @@ log = logging.getLogger(__name__)
 
 # How long a tab's start waits to hear whether its session went on elsewhere.
 ASK_SECONDS = 12.0
-# Read by `checks/other_pcs.py`.
+# Both read by `checks/other_pcs.py`.
 SHOWN_LINE = "other PCs' sessions shown: %d, under their projects: %d"
+OPENED_LINE = "opened another PC's session; user had moved on: %d, view taken from them: %d"
 FAILURES = (CarryError, Diverged, GitError, StoreError, OSError)
 
 Handler = Callable[[dict[str, Any]], Awaitable[None]]
@@ -40,6 +41,18 @@ Handler = Callable[[dict[str, Any]], Awaitable[None]]
 async def log_shown(message: dict[str, Any]) -> None:
     """What the page's sidebar shows of the other PCs, whenever it changes."""
     log.info(SHOWN_LINE, int(message["sessions"]), int(message["grouped"]))
+
+
+async def _open_fetched(links: CarryLinks, tab: Tab, asked: int) -> None:
+    """Open a tab now that it is here, and go to it only if the user went nowhere else
+    since asking, at the move `asked`: fetching it can take long enough to be at work in
+    another."""
+    moves, viewed = links.moves(), links.active_id()
+    moved_on = moves != asked
+    await links.open(tab, not moved_on)
+    # A move the user made while it started is their own.
+    taken = viewed is not None and links.active_id() != viewed and links.moves() == moves
+    log.info(OPENED_LINE, moved_on, moved_on and taken)
 
 
 class CarrySync:
@@ -69,6 +82,8 @@ class CarrySync:
         )
         # Sessions on their way here, by id, each as a line for the page.
         self._opening: dict[str, str] = {}
+        # The count of the user's moves as each was asked for.
+        self._asked: dict[str, int] = {}
 
     def stop(self) -> None:
         """Save nothing more."""
@@ -166,6 +181,8 @@ class CarrySync:
 
     async def _bring(self, entry: Entry, fetch: Callable[[], Awaitable[Tab]]) -> None:
         """Open the tab `fetch` makes of an entry, saying so meanwhile, or why it failed."""
+        # Before the return: a second click on it is not going somewhere else.
+        self._asked[entry.session_id] = self._links.moves()
         if entry.session_id in self._opening:
             return
         title, name = entry.tab.get("title") or "a session", carry.short_name(entry.machine)
@@ -173,12 +190,13 @@ class CarrySync:
         self._send()
         error = ""
         try:
-            await self._links.open(await fetch())
+            tab = await fetch()
+            await _open_fetched(self._links, tab, self._asked[entry.session_id])
         except FAILURES as exc:
             log.warning("could not open %s from %s: %s", entry.session_id, entry.machine, exc)
             error = f"Could not open {entry.tab.get('title') or 'it'}: {exc}"
         finally:
-            del self._opening[entry.session_id]
+            del self._opening[entry.session_id], self._asked[entry.session_id]
             self._send(error)
 
     async def _take_or_copy(self, entry: Entry) -> Tab:

@@ -4,7 +4,7 @@ import importlib.util
 from pathlib import Path
 
 from agent_terminal.carry_shelf import LEFT_OUT_LINE
-from agent_terminal.carry_sync import SHOWN_LINE
+from agent_terminal.carry_sync import OPENED_LINE, SHOWN_LINE
 from agent_terminal.history import OFFERED_LINE
 
 SCRIPT = Path(__file__).resolve().parents[1] / "checks" / "other_pcs.py"
@@ -31,7 +31,21 @@ def test_the_most_ever_outside_their_project_is_said(tmp_path, capsys):
         "dialogs_offering_other_pcs = 0",
         "closed_here_open_elsewhere = 0",
         "came_back_after_closing = 0",
+        "loaded_after_moving_on = 0",
+        "yanked_back = 0",
     ]
+
+
+def test_a_view_taken_from_the_user_is_told_from_one_left_alone():
+    lines = [
+        line("15:00:00", OPENED_LINE % (True, True)),
+        line("16:00:00", OPENED_LINE % (False, False)),
+        line("16:01:00", OPENED_LINE % (True, False)),
+        "no stamp: " + OPENED_LINE % (True, True),
+    ]
+    assert check.views(lines) == ["loaded_after_moving_on = 2", "yanked_back = 1"]
+    since = check.dt.datetime(2026, 12, 29, 15, 30)
+    assert check.views(lines, since) == ["loaded_after_moving_on = 1", "yanked_back = 0"]
 
 
 def line(time: str, message: str) -> str:

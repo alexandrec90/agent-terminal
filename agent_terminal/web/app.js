@@ -94,7 +94,11 @@ const actions = {
   land: (id) => send({ type: "land", id }),
   carry: (tab) =>
     send({ type: tab.carry.state === "ahead" ? "carry_take" : "carry_copy", id: tab.id }),
-  carriedRow: (session) => carriedRow(session, filterBox.value, openCarried),
+  carriedRow: (session) =>
+    carriedRow(session, filterBox.value, {
+      open: openCarried,
+      close: ({ session_id }) => send({ type: "carry_close", session_id }),
+    }),
   review: (pr) => {
     // Out of the terminal underneath, or typing here would reach its agent unseen.
     document.activeElement?.blur();

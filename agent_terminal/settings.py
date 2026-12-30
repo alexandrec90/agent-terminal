@@ -150,6 +150,11 @@ class Settings(BaseSettings):
         return self.data_dir / "carry.json"
 
     @property
+    def carry_closing_file(self) -> Path:
+        """The tabs PCs asked each other to close (`carry_closing.py`)."""
+        return self.data_dir / "carry-closing.json"
+
+    @property
     def local_sessions_file(self) -> Path:
         """The Claude Code sessions local tabs started (`local_sessions.py`)."""
         return self.data_dir / "local-sessions.json"

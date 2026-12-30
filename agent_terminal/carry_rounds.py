@@ -10,8 +10,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from agent_terminal import agents, attention, carry
 from agent_terminal.carry import Carrier
@@ -47,16 +49,34 @@ def look(claude_home: Path, tabs: list[Tab]) -> dict[str, Look]:
     return found
 
 
+@dataclass(frozen=True)
+class CarryLinks:
+    """What carrying sessions asks of the manager."""
+
+    tabs: Callable[[], list[Tab]]
+    live: Callable[[], dict[str, LiveTab]]
+    active_id: Callable[[], str | None]
+    # Redraws the page's tabs; `saved` also writes the session file.
+    redraw: Callable[[], None]
+    saved: Callable[[], None]
+    emit: Callable[[dict[str, Any]], None]
+    # Opens a tab, or goes to the one that already has its session.
+    open: Callable[[Tab], Awaitable[None]]
+    # Ends an idle tab's process and starts it again, through `before_start`.
+    restart: Callable[[LiveTab], Awaitable[None]]
+    # Closes a tab, as its own "x" does.
+    close: Callable[[Tab], Awaitable[None]]
+
+
 class Rounds:
-    """Saves the tabs `live` gives, over and over until stopped."""
+    """Saves the tabs `links.live` gives, over and over until stopped."""
 
     def __init__(
         self,
         shelf: Shelf,
         carrier: Carrier,
         claude_home: Path,
-        live: Callable[[], dict[str, LiveTab]],
-        active_id: Callable[[], str | None],
+        links: CarryLinks,
         find_past: Callable[[], list[Tab]],
     ) -> None:
         """`find_past` gives the sessions with no tab that are still to be saved. Blocking."""
@@ -67,8 +87,9 @@ class Rounds:
         self._shelf = shelf
         self._carrier = carrier
         self._claude_home = claude_home
-        self._live = live
-        self._active_id = active_id
+        self._live = links.live
+        self._active_id = links.active_id
+        self._close = links.close
         # Each transcript at the last look, and at its last save with when that was.
         self._looked: dict[str, Look] = {}
         self._saved: dict[str, tuple[Look, float]] = {}
@@ -111,10 +132,26 @@ class Rounds:
             return
         if now - shelf.read_at >= POLL_SECONDS:
             await shelf.read()
+        await self._close_asked()
         if now - self._swept_at >= SWEEP_SECONDS and not shelf.problem:
             self._swept_at = now
             await shelf.reach(shelf.sweep)
         await self._save_past(now)
+
+    async def _close_asked(self) -> None:
+        """Close the tabs the user closed at another PC, but none that is mid-turn or has
+        anything the store lacks: that is not the tab they closed."""
+        for one in list(self._live().values()):
+            session_id = str(one.tab.session_id)
+            known = self._shelf.known.get(session_id)
+            if known is None or one.status in (attention.WORKING, attention.STARTING):
+                continue
+            saved = self._saved.get(session_id)
+            settled = saved is not None and saved[0] == self._looked.get(session_id)
+            if settled and self._shelf.closing.wanted(known.entry.version):
+                log.info("closing tab %s: the user closed it at another PC", one.tab.id)
+                self._shelf.closing.obeyed(known.entry.version)
+                await self._close(one.tab)
 
     async def _save_past(self, now: float) -> None:
         """Save one session that has no tab, so the open ones never wait on them all."""

@@ -19,7 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from agent_terminal import carry, carry_past, carry_store
-from agent_terminal.carry import AHEAD, DIVERGED, Entry, Known
+from agent_terminal.carry import AHEAD, BEHIND, DIVERGED, SAME, Entry, Known
+from agent_terminal.carry_closing import Closing
 from agent_terminal.carry_store import Store, StoreError
 from agent_terminal.history import PastSession, TreeFacts
 from agent_terminal.settings import Settings
@@ -31,6 +32,8 @@ log = logging.getLogger(__name__)
 FORGET_SECONDS = 60 * 24 * 3600.0
 # How long the app's close waits to leave its last index.
 FINISH_SECONDS = 5.0
+# Read by `checks/other_pcs.py`.
+LEFT_OUT_LINE = "closed here, so not listed though open on another PC: %s"
 
 
 def load_known(path: Path) -> dict[str, Known]:
@@ -88,6 +91,7 @@ class Shelf:
         self._tabs = tabs
         self._changed = changed
         self.known = load_known(settings.carry_file)
+        self.closing = Closing(settings.carry_closing_file)
         self.others: dict[str, list[Entry]] = {}
         self.working: dict[str, set[str]] = {}
         # A session is saved or taken up by one task at a time.
@@ -97,6 +101,8 @@ class Shelf:
         self.read_at = float("-inf")
         self.tried_at = float("-inf")
         self._index = ""
+        # The sessions with a tab here when the page was last told of the others'.
+        self._were_here: set[str] = set()
         self._leaving = threading.Lock()
         self._unused: set[str] = set()
 
@@ -146,21 +152,45 @@ class Shelf:
         state = next((state for state in (DIVERGED, AHEAD) if state in found), None)
         return (state, found[state]) if state else None
 
+    def _done_with(self, session_id: str) -> bool:
+        """Whether this PC had all that the others have of a session. With no tab here, the
+        user closed it here, and a tab another PC still has says nothing new."""
+        known = self.known.get(session_id)
+        others = self.entries_of(session_id)
+        return known is not None and all(
+            carry.relation(known.entry, entry) in (SAME, BEHIND) for entry in others
+        )
+
+    def _opened(self) -> set[str]:
+        """The sessions with a tab on another PC that this one has not asked to close."""
+        found = [e for entries in list(self.others.values()) for e in entries if not e.closed]
+        return {e.session_id for e in found if e.version not in self.closing.asked}
+
+    async def on_close(self, message: dict[str, Any]) -> None:
+        """Close another PC's tab: here at once, and there once its app next reads this."""
+        self.closing.ask(self.entries_of(str(message["session_id"])))
+        self._changed()
+
     def elsewhere_only(self) -> list[Entry]:
-        """The newest state of each session with a tab on another PC and none here."""
-        here = {tab.session_id for tab in self._tabs()}
-        opened = {e.session_id for found in self.others.values() for e in found if not e.closed}
-        return [entry for one in sorted(opened - here) for entry in heads(self.entries_of(one))]
+        """The newest state of each session with a tab on another PC and none here, but not
+        of one closed here, until another PC goes on with it."""
+        here = {str(tab.session_id) for tab in self._tabs()}
+        opened = self._opened()
+        done = {one for one in opened - here if self._done_with(one)}
+        for one in sorted(done & self._were_here):
+            log.info(LEFT_OUT_LINE, one)
+        self._were_here = here
+        return [e for one in sorted(opened - here - done) for e in heads(self.entries_of(one))]
 
     def closed_elsewhere(self) -> list[Entry]:
-        """The newest state of each session the other PCs saved and no PC has a tab of."""
-        opened = {tab.session_id for tab in self._tabs()}
+        """The newest state of each session the other PCs saved that no PC has a tab of, or
+        that was closed here: those `elsewhere_only` leaves out."""
+        opened = {str(tab.session_id) for tab in self._tabs()}
+        opened |= {one for one in self._opened() if not self._done_with(one)}
         saved: dict[str, list[Entry]] = defaultdict(list)
         for found in list(self.others.values()):
             for entry in found:
                 saved[entry.session_id].append(entry)
-                if not entry.closed:
-                    opened.add(entry.session_id)
         return [e for one, found in saved.items() if one not in opened for e in heads(found)]
 
     def past(self, folder: Path) -> list[tuple[PastSession, TreeFacts]]:
@@ -183,7 +213,9 @@ class Shelf:
     async def publish(self, working: Iterable[str]) -> bool:
         """Leave this PC's index, if it says anything new. `working` names the sessions
         mid-turn here. False if the store cannot be reached."""
-        text = carry.index_text(self.machine, self.own_entries(), set(working) & set(self.known))
+        mid_turn = set(working) & set(self.known)
+        asked = self.closing.asked
+        text = carry.index_text(self.machine, self.own_entries(), mid_turn, asked)
         if text == self._index:
             return not self.problem
 
@@ -217,14 +249,18 @@ class Shelf:
         self.read_at = time.monotonic()
         others: dict[str, list[Entry]] = {}
         working: dict[str, set[str]] = {}
+        requested: set[str] = set()
         for machine, body in found.items():
             if machine == self.machine:
                 continue
             try:
                 others[machine], working[machine] = carry.parse_index(body)
+                requested |= carry.parse_closing(body)
             except ValueError as exc:
                 log.warning("could not read %s's tabs: %s", machine, exc)
                 others[machine] = self.others.get(machine, [])
+        here = {str(tab.session_id) for tab in self._tabs()}
+        self.closing.update((e for entries in others.values() for e in entries), here, requested)
         if (others, working) != (self.others, self.working):
             self.others, self.working = others, working
             self._changed()

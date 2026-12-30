@@ -10,7 +10,8 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from agent_terminal import agents, attention, folders, gitinfo, local_sessions
-from agent_terminal.carry_sync import CarryLinks, CarrySync
+from agent_terminal.carry_rounds import CarryLinks
+from agent_terminal.carry_sync import CarrySync
 from agent_terminal.desktop import Desktop, DesktopRequests, Emit, Handler
 from agent_terminal.errors import page_error_text
 from agent_terminal.groups import Groups, open_folders, successor
@@ -88,6 +89,7 @@ def carry_links(manager: TabManager, emit: Emit) -> CarryLinks:
         emit=emit,
         open=manager._open_or_show,
         restart=manager.sleeper.restart,
+        close=lambda tab: manager._close_tabs([tab]),
     )
 
 

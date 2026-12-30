@@ -16,10 +16,10 @@ from two_pcs import DESK, LAPTOP, SESSION, TwoPcs
 
 from agent_terminal import carry_rounds, carry_shelf
 from agent_terminal.attention import IDLE, WORKING
-from agent_terminal.carry_rounds import Rounds, look
+from agent_terminal.carry_rounds import CarryLinks, Rounds, look
 from agent_terminal.carry_shelf import Shelf, heads, load_known, save_known
 from agent_terminal.carry_store import StoreError
-from agent_terminal.carry_sync import CarryLinks, CarrySync, log_shown
+from agent_terminal.carry_sync import CarrySync, log_shown
 from agent_terminal.gitinfo import GitError
 from agent_terminal.settings import Settings
 from agent_terminal.store import Tab
@@ -46,6 +46,7 @@ class Pc:
             emit=self.messages.append,
             open=self.open,
             restart=self.restart,
+            close=self.close,
         )
         self.sync = CarrySync(pcs.settings, links, store or pcs.store, machine)
         self.shelf: Shelf = self.sync.shelf
@@ -65,6 +66,10 @@ class Pc:
     async def open(self, tab: Tab) -> None:
         self.tabs.append(tab)
         self.show(tab)
+
+    async def close(self, tab: Tab) -> None:
+        self.tabs.remove(tab)
+        del self.live[tab.id]
 
     async def restart(self, live: Any) -> None:
         self.restarted.append(live)
@@ -221,9 +226,92 @@ def test_a_tab_closed_away_still_tells_the_pc_that_is_behind(run):
         await laptop.round()
         [entry] = laptop.shelf.own_entries()
         assert entry.closed, "still there to resume, once the desk closes it too"
+        assert laptop.sync.rows() == [], "closed here, and the desk did nothing more"
+        await laptop.ask("carry_open", session_id=SESSION, version=entry.version)
+        assert laptop.tabs[0].session_id == SESSION
+
+    run(body)
+
+
+def test_a_tab_taken_up_and_closed_here_stays_closed_until_the_other_pc_goes_on(run, caplog):
+    async def body(pcs: TwoPcs) -> None:
+        caplog.set_level("INFO", logger="agent_terminal.carry_shelf")
+        desk = Pc(pcs, DESK, [pcs.tab()])
+        await desk.round()
+        pcs.go_to(LAPTOP)
+        laptop = Pc(pcs, LAPTOP, [])
+        await laptop.round()
         [row] = laptop.sync.rows()
         await laptop.ask("carry_open", session_id=SESSION, version=row["version"])
-        assert laptop.tabs[0].session_id == SESSION
+        assert "not listed" not in caplog.text, "on its way here is not closed here"
+        laptop.close_all()
+        await laptop.round()
+        assert laptop.sync.rows() == [], "still open on the desk, but closed here"
+        assert caplog.messages.count(carry_shelf.LEFT_OUT_LINE % SESSION) == 1
+        [(session, _)] = laptop.shelf.past(pcs.repo)
+        assert session.session_id == SESSION, "still there to resume"
+        pcs.go_to(DESK)
+        pcs.say("more from the desk")
+        await desk.round()
+        pcs.go_to(LAPTOP)
+        await laptop.round()
+        [row] = laptop.sync.rows()
+        assert row["session_id"] == SESSION, "the desk went on with it"
+
+    run(body)
+
+
+async def closed_from_the_laptop(pcs: TwoPcs) -> tuple[Pc, Pc]:
+    """The desk's tab, closed from the laptop without being opened there."""
+    desk = Pc(pcs, DESK, [pcs.tab()])
+    await desk.round()
+    pcs.go_to(LAPTOP)
+    laptop = Pc(pcs, LAPTOP, [])
+    await laptop.round()
+    assert len(laptop.sync.rows()) == 1
+    await laptop.ask("carry_close", session_id=SESSION)
+    assert laptop.last()["sessions"] == [], "gone here at once"
+    assert len(laptop.shelf.past(pcs.repo)) == 1, "still there to resume"
+    assert laptop.tabs == []
+    await laptop.round()
+    return desk, laptop
+
+
+def test_a_tab_closed_from_another_pc_closes_once_and_can_be_opened_again(run):
+    async def body(pcs: TwoPcs) -> None:
+        desk, laptop = await closed_from_the_laptop(pcs)
+        pcs.go_to(DESK)
+        await desk.round()
+        assert desk.tabs == []
+        await desk.open(pcs.tab())
+        again = Pc(pcs, DESK, desk.tabs)
+        await again.round()
+        await again.round()
+        assert len(again.tabs) == 1, "opened again since, though the ask still stands"
+        again.close_all()
+        await again.round()
+        pcs.go_to(LAPTOP)
+        await laptop.round()
+        assert laptop.shelf.closing.asked == set(), "seen to be closed"
+        assert laptop.sync.rows() == []
+
+    run(body)
+
+
+def test_a_tab_gone_on_with_since_is_not_closed_from_another_pc(run):
+    async def body(pcs: TwoPcs) -> None:
+        desk, laptop = await closed_from_the_laptop(pcs)
+        pcs.go_to(DESK)
+        desk.live["t"].status = WORKING
+        await desk.round()
+        assert len(desk.tabs) == 1, "never under its agent"
+        pcs.say("one more thing")
+        desk.live["t"].status = IDLE
+        await desk.round()
+        assert len(desk.tabs) == 1
+        pcs.go_to(LAPTOP)
+        await laptop.round()
+        assert len(laptop.sync.rows()) == 1, "it went on, so it is listed again"
 
     run(body)
 
@@ -328,6 +416,7 @@ def test_an_agent_mid_turn_is_not_saved_but_is_said_to_work(run):
         await desk.ask("carry_take", id="t")
         assert desk.restarted == [], "never ended under its agent"
         await desk.ask("carry_take", id="gone")
+        pcs.go_to(LAPTOP)
         laptop = Pc(pcs, LAPTOP, [])
         await laptop.round()
         assert laptop.sync.rows()[0]["working"]

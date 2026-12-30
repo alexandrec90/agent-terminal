@@ -180,7 +180,7 @@ same paths on every PC.
 
 | The sidebar shows | Do |
 | --- | --- |
-| a muted tab with *on …*, in its project's group | It is open on that PC, asleep there or not. Click it to open it here. Close it on that PC to be rid of it |
+| a muted tab with *on …*, in its project's group | It is open on that PC, asleep there or not. Click it to open it here. Once closed here it is gone from here, until that PC goes on with it; the group's **+** still has it. Its **x** closes it on that PC too, without opening it here: within a minute or so, or when the app next runs there. A tab that has gone on since stays open and is listed again |
 | a tab with *continued on …* | Click the chip, or just wake the tab: it picks up what the other PC did |
 | a tab with *also changed on …* | You went on with it in both places. Click the chip to open the other side as a second tab, in a worktree and branch of its own. Nothing is overwritten |
 
@@ -313,6 +313,7 @@ agent_terminal/              the app
   carry_sync.py              the sessions of your other PCs, and taking one up here
   carry_shelf.py             where each session stands on each PC; carry_rounds.py saves them
   carry_past.py              the closed sessions each PC saves for, and offers from, the others
+  carry_closing.py           closing a tab that is open on another PC
   carry.py                   saving one session and putting it back on another PC
   carry_work.py              its worktree as a git commit; carry_transcript.py its words
   carry_store.py             the PC that keeps them, over SFTP

@@ -27,7 +27,7 @@ from fake_router import FakeRouter
 
 from agent_terminal import clipboard
 from agent_terminal.attention import NEEDS_INPUT
-from agent_terminal.carry import Carrier, index_text
+from agent_terminal.carry import Carrier, index_text, parse_closing
 from agent_terminal.carry_store import FolderStore
 from agent_terminal.instance import acquire_instance_lock
 from agent_terminal.prompts import claude_transcript_dir
@@ -1956,6 +1956,31 @@ def test_another_pcs_session_opens_here_with_its_worktree(tmp_path):
         assert (tree / "draft.txt").read_text(encoding="utf-8") == "draft\n"
         gone = f"!document.querySelector({json.dumps(row)})"
         await window.wait(gone, "the other PC's row to go, as it is open here now")
+
+    scenario(tmp_path, body, before=leave_a_session)
+
+
+def test_another_pcs_tab_closes_from_its_x_without_opening_here(tmp_path):
+    async def body(app: App, window: Window) -> None:
+        row = f'[data-project="alpha"] [data-session="{CARRIED}"]'
+        await window.wait(f"!!document.querySelector({json.dumps(row)})", "the other PC's tab")
+        await window.click(f"{row} .tab-close")
+        gone = "!document.querySelector('[data-project=\"alpha\"]')"
+        await window.wait(gone, "the row to go, and its group with it")
+        assert await window.tabs() == [], "the click on the x is not one on the row"
+        for _ in range(100):
+            left = [parse_closing(b) for b in FolderStore(app.sync).indexes().values()]
+            if any(left):
+                break
+            await asyncio.sleep(0.1)
+        assert any(left), "the other PC is asked to close it"
+        labels = await window.js(
+            "import('./carry.js').then(m => [true, false].map(working => {"
+            " const row = m.carriedRow({session_id: 's', title: 'T', machine: 'ML5', here: true,"
+            "  updated_at: 1, working}, '', {});"
+            " return row.querySelector('.tab-close').disabled; }))"
+        )
+        assert labels == [True, False], "not under an agent mid-turn"
 
     scenario(tmp_path, body, before=leave_a_session)
 

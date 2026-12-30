@@ -449,6 +449,22 @@ function tabChips(tab, actions) {
   return chips;
 }
 
+// A row's "x". `label` says what it does, or why it cannot when `disabled`.
+export function closeButton(label, onClose, disabled = false) {
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "tab-close";
+  close.title = label;
+  close.setAttribute("aria-label", label);
+  close.disabled = disabled;
+  close.append(icon("close"));
+  close.addEventListener("click", (event) => {
+    event.stopPropagation();
+    onClose();
+  });
+  return close;
+}
+
 function renderTab(tab, groupTabs, view, actions) {
   const row = document.createElement("div");
   row.className = tabClasses(tab, view.activeId);
@@ -469,17 +485,7 @@ function renderTab(tab, groupTabs, view, actions) {
     main.append(holder);
   }
 
-  const close = document.createElement("button");
-  close.type = "button";
-  close.className = "tab-close";
-  close.title = "Close tab";
-  close.setAttribute("aria-label", "Close tab");
-  close.append(icon("close"));
-  close.addEventListener("click", (event) => {
-    event.stopPropagation();
-    actions.close(tab.id);
-  });
-
+  const close = closeButton("Close tab", () => actions.close(tab.id));
   row.append(stateMark(stateIcon(tab)), main, close);
   row.addEventListener("click", () => actions.activate(tab.id));
   row.addEventListener("contextmenu", (event) => {
@@ -564,7 +570,8 @@ export function foldable(entry) {
   return entry.tabs.length > 0 || entry.carried.length > 0 || entry.prs.length > 0;
 }
 
-// Another PC's tabs are closed on that PC, so a group with nothing else has no close.
+// A group's close is for this PC's tabs and PRs. Another PC's tabs each have their own, so
+// a group with nothing else has no close, and goes with the last of them.
 export function closable(entry) {
   return entry.tabs.length > 0 || entry.prs.length > 0 || entry.carried.length === 0;
 }

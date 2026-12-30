@@ -619,6 +619,13 @@ button {
   color: var(--text);
 }
 
+.tab-close:disabled {
+  background: none;
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.4;
+}
+
 #new-group,
 #empty button {
   display: inline-flex;

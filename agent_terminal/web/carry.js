@@ -3,7 +3,7 @@
 // PC, so they only ever go in as text.
 
 import { icon } from "./icons.js";
-import { marked, needleOf, span, timeLabel } from "./sidebar.js";
+import { closeButton, marked, needleOf, span, timeLabel } from "./sidebar.js";
 
 // What a row says under its title. Its project is its group's name.
 export function carryMeta(session) {
@@ -33,8 +33,20 @@ export function carryHint(session) {
   return lines.join("\n");
 }
 
-// A tab open on another PC. `open(session)` asks for it to be opened here.
-export function carriedRow(session, filter, open) {
+// What the row's "x" does. The app there closes the tab only if its agent is resting.
+function closeCarried(session, close) {
+  const { machine } = session;
+  if (session.working) {
+    const label = `Its agent is mid-turn on ${machine}: it can be closed once that turn ends`;
+    return closeButton(label, () => {}, true);
+  }
+  const label = `Close tab, on ${machine} too: at once, or when Agent Terminal next runs there`;
+  return closeButton(label, () => close(session), session.opening);
+}
+
+// A tab open on another PC. `open(session)` asks for it to be opened here, and
+// `close(session)` for it to be closed there.
+export function carriedRow(session, filter, { open, close }) {
   const row = document.createElement("div");
   const usable = session.here && !session.opening;
   row.className = usable ? "tab carried" : "tab carried unusable";
@@ -46,7 +58,7 @@ export function carriedRow(session, filter, open) {
   main.append(line, span("tab-meta", carryMeta(session)));
   const mark = span("tab-dot", "");
   mark.append(icon("terminal"));
-  row.append(mark, main);
+  row.append(mark, main, closeCarried(session, close));
   if (usable) row.addEventListener("click", () => open(session));
   return row;
 }

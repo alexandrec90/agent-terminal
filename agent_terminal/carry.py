@@ -152,13 +152,17 @@ def entry_from_dict(data: dict[str, Any]) -> Entry:
         raise ValueError(f"malformed session: {exc!r}") from exc
 
 
-def index_text(machine: str, entries: Iterable[Entry], working: Iterable[str]) -> str:
-    """One PC's file in the store. `working` names the sessions mid-turn there."""
+def index_text(
+    machine: str, entries: Iterable[Entry], working: Iterable[str], closing: Iterable[str] = ()
+) -> str:
+    """One PC's file in the store. `working` names the sessions mid-turn there, `closing`
+    the states whose tabs it asks the other PCs to close."""
     body = {
         "schema": SCHEMA,
         "machine": machine,
         "entries": [entry.to_dict() for entry in entries],
         "working": sorted(working),
+        "closing": sorted(closing),
     }
     return json.dumps(body, sort_keys=True)
 
@@ -169,6 +173,13 @@ def parse_index(body: bytes) -> tuple[list[Entry], set[str]]:
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         raise ValueError("written by another version of the app")
     return [entry_from_dict(item) for item in data["entries"]], set(data.get("working", []))
+
+
+def parse_closing(body: bytes) -> set[str]:
+    """What an index `parse_index` could read asks to have closed: nothing, from a version
+    of the app that could not ask."""
+    asked = json.loads(body).get("closing", [])
+    return {item for item in asked if isinstance(item, str)} if isinstance(asked, list) else set()
 
 
 def relation(mine: Entry, other: Entry) -> str:

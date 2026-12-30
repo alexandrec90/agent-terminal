@@ -12,18 +12,17 @@ import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from agent_terminal import attention, carry, carry_past, carry_store
 from agent_terminal.carry import AHEAD, BEHIND, SAME, Carrier, CarryError, Entry, Known
-from agent_terminal.carry_rounds import POLL_SECONDS, Rounds
+from agent_terminal.carry_rounds import POLL_SECONDS, CarryLinks, Rounds
 from agent_terminal.carry_shelf import Shelf
 from agent_terminal.carry_store import Store, StoreError
 from agent_terminal.carry_work import Diverged
 from agent_terminal.gitinfo import GitError
-from agent_terminal.runner import LiveTab
 from agent_terminal.settings import Settings
 from agent_terminal.store import Tab
 
@@ -36,23 +35,6 @@ SHOWN_LINE = "other PCs' sessions shown: %d, under their projects: %d"
 FAILURES = (CarryError, Diverged, GitError, StoreError, OSError)
 
 Handler = Callable[[dict[str, Any]], Awaitable[None]]
-
-
-@dataclass(frozen=True)
-class CarryLinks:
-    """What this asks of the manager."""
-
-    tabs: Callable[[], list[Tab]]
-    live: Callable[[], dict[str, LiveTab]]
-    active_id: Callable[[], str | None]
-    # Redraws the page's tabs; `saved` also writes the session file.
-    redraw: Callable[[], None]
-    saved: Callable[[], None]
-    emit: Callable[[dict[str, Any]], None]
-    # Opens a tab, or goes to the one that already has its session.
-    open: Callable[[Tab], Awaitable[None]]
-    # Ends an idle tab's process and starts it again, through `before_start`.
-    restart: Callable[[LiveTab], Awaitable[None]]
 
 
 async def log_shown(message: dict[str, Any]) -> None:
@@ -82,8 +64,7 @@ class CarrySync:
             self.shelf,
             self.carrier,
             settings.claude_home,
-            links.live,
-            links.active_id,
+            links,
             lambda: carry_past.to_save(settings, list(links.tabs()), dict(self.shelf.known)),
         )
         # Sessions on their way here, by id, each as a line for the page.
@@ -102,6 +83,7 @@ class CarrySync:
             "carry_open": self._on_open,
             "carry_take": self._on_take,
             "carry_copy": self._on_copy,
+            "carry_close": self.shelf.on_close,
             "carry_shown": log_shown,
         }
 

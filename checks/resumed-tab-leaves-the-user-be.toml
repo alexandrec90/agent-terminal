@@ -1,0 +1,21 @@
+# An acceptance check (devkit's `scripts/acceptance.py`, `.claude/rules/local-e2e.md`).
+#
+# The app logs each session of another PC's it finishes opening: whether the user had gone
+# to something else since asking for it, and whether the view was then taken from them.
+
+request = "When I'm resuming tabs from other PC, it takes a while and, if I switch to another tab before it finishes, it'll switch me back as soon as it loads. Tab can resume normally but, if I click on another, it shouldn't yank me out after it finishes loading."
+symptom = "2026-12-30: a tab clicked while another PC's session was loading was left for that session as soon as it loaded."
+asked = "2026-12-30"
+on = "alex-pc"
+# Nothing to judge until the owner goes to another tab while one from another PC loads.
+case = "loaded_after_moving_on"
+
+run = [
+  '"{python}" "{checkout}\checks\other_pcs.py" "{home}\AppData\Local\AgentTerminal\agent-terminal.log"',
+]
+
+[measure.loaded_after_moving_on]
+min = 1
+
+[measure.yanked_back]
+max = 0

@@ -15,7 +15,9 @@ from pathlib import Path
 
 SHOWN = re.compile(r"other PCs' sessions shown: (\d+), under their projects: (\d+)")
 OFFERED = re.compile(r"new-session dialog: sessions of other PCs offered: (\d+)")
-
+OPENED = re.compile(
+    r"opened another PC's session; user had moved on: (\d), view taken from them: (\d)"
+)
 
 CLOSING = re.compile(r"^(\S+ \S+),\d+ \w+ [\w.]+: closing tab ")
 STAMP = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),")
@@ -66,6 +68,21 @@ def closes(lines: Iterable[str], since: dt.datetime | None = None) -> list[str]:
     ]
 
 
+def views(lines: Iterable[str], since: dt.datetime | None = None) -> list[str]:
+    """The sessions of other PCs that finished loading once the user had gone to something
+    else, and those that then took the view from them."""
+    moved_on = taken = 0
+    for line in lines:
+        stamp, match = STAMP.match(line), OPENED.search(line)
+        if stamp is None or match is None:
+            continue
+        if since is not None and dt.datetime.fromisoformat(stamp[1]) < since:
+            continue
+        moved_on += int(match[1])
+        taken += int(match[2])
+    return [f"loaded_after_moving_on = {moved_on}", f"yanked_back = {taken}"]
+
+
 def installed_at() -> dt.datetime | None:
     """When this PC last installed the app cleanly, if the job running this says."""
     text = os.environ.get("DEVKIT_ACCEPTANCE_SINCE")
@@ -75,7 +92,8 @@ def installed_at() -> dt.datetime | None:
 
 def main(argv: list[str]) -> int:
     lines = Path(argv[0]).read_text(encoding="utf-8", errors="replace").splitlines()
-    print("\n".join([*report(lines), *closes(lines, installed_at())]))
+    since = installed_at()
+    print("\n".join([*report(lines), *closes(lines, since), *views(lines, since)]))
     return 0
 
 

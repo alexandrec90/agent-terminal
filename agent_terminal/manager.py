@@ -37,6 +37,19 @@ log = logging.getLogger(__name__)
 
 # Resuming every agent at once slows the machine to a crawl; a gap keeps it responsive.
 RESTORE_GAP_SECONDS = 0.3
+# The user going to a tab or a PR, or asking for a tab. One asked for before the latest of
+# these, and slow to come, opens without taking them to it.
+MOVES = frozenset(
+    {
+        "activate",
+        "create",
+        "resume_session",
+        "pr_view",
+        "pr_resume",
+        "carry_open",
+        "carry_copy",
+    }
+)
 
 
 def describe_tab(tab: Tab) -> str:
@@ -44,10 +57,19 @@ def describe_tab(tab: Tab) -> str:
     return f"{tab.id} ({tab.project}, {tab.title or 'untitled'!r})"
 
 
-def switch_view(tabs: list[Tab], leaving: str | None, arriving: str | None) -> str | None:
+async def log_page_error(message: dict[str, Any]) -> None:
+    """What the page's own scripts raised."""
+    log.error("page error: %s", page_error_text(message))
+
+
+def switch_view(
+    tabs: list[Tab], leaving: str | None, arriving: str | None, show: bool = True
+) -> str | None:
     """Move the user's eye from one tab to another, returning the new active id. Both
     count as read: the one arrived at, and the one left, whose turn may have finished
-    while the user sat on it."""
+    while the user sat on it. Without `show` the eye stays, if it is on a tab at all."""
+    if not show and leaving is not None:
+        return leaving
     for tab in tabs:
         if tab.id in (leaving, arriving):
             tab.attention = attention.seen(tab.attention)
@@ -87,6 +109,7 @@ def carry_links(manager: TabManager, emit: Emit) -> CarryLinks:
         redraw=manager._emit_state,
         saved=manager._on_changed,
         emit=emit,
+        moves=lambda: manager._moves,
         open=manager._open_or_show,
         restart=manager.sleeper.restart,
         close=lambda tab: manager._close_tabs([tab]),
@@ -113,6 +136,7 @@ class TabManager:
         self._desktop = desktop or Desktop()
         self._tabs: list[Tab] = []
         self._active_id: str | None = None
+        self._moves = 0
         self._ordering = Ordering(lambda: self._tabs, self._on_changed)
         self._groups = Groups(self._on_changed)
         self._sidebar = SidebarWidth(self._on_changed)
@@ -158,7 +182,7 @@ class TabManager:
             "sidebar_width": self._sidebar.on_width,
             "activate": self._on_activate,
             "toggle_park": self._on_toggle_park,
-            "page_error": self._on_page_error,
+            "page_error": log_page_error,
             **self._terminal.handlers(),
             **DesktopRequests(settings, emit, loop, self._desktop).handlers(),
             **self._pr_requests.handlers(),
@@ -180,15 +204,13 @@ class TabManager:
         if handler is None:
             log.warning("unknown message: %r", message.get("type"))
             return
+        self._moves += message["type"] in MOVES
         try:
             await handler(message)
         except (KeyError, ValueError, TypeError) as exc:
             log.warning("dropped %s message: %r", message.get("type"), exc)
         except (OSError, RuntimeError):
             log.exception("%s message failed", message.get("type"))
-
-    async def _on_page_error(self, message: dict[str, Any]) -> None:
-        log.error("page error: %s", page_error_text(message))
 
     async def _on_hello(self, message: dict[str, Any]) -> None:
         self._terminal.take_size(message)
@@ -238,26 +260,27 @@ class TabManager:
         )
         await self._open(tab)
 
-    async def _open(self, tab: Tab) -> None:
+    async def _open(self, tab: Tab, show: bool = True) -> None:
         file = self._settings.local_sessions_file
         await self._loop.run_in_executor(None, local_sessions.record_tabs, file, [tab])
         self._tabs.append(tab)
         self._ordering.place(tab.project_path)
-        self._active_id = switch_view(self._tabs, self._active_id, tab.id)
+        self._active_id = switch_view(self._tabs, self._active_id, tab.id, show)
         self._groups.opened(tab.project_path)
         self.runner.add(tab)
         self._on_changed()
         await self._starts.start(tab)
         await self.board.scan()
 
-    async def _open_or_show(self, tab: Tab) -> None:
-        """Open a tab resuming a session, or go to the tab that already has it."""
+    async def _open_or_show(self, tab: Tab, show: bool = True) -> None:
+        """Open a tab resuming a session, or go to the tab that already has it. Without
+        `show`, the user stays on the tab they are on."""
         existing = next((t for t in self._tabs if t.session_id == tab.session_id), None)
         if existing is not None:
-            self._active_id = switch_view(self._tabs, self._active_id, existing.id)
+            self._active_id = switch_view(self._tabs, self._active_id, existing.id, show)
             self._on_changed()
             return
-        await self._open(tab)
+        await self._open(tab, show)
 
     async def _close_tabs(self, leaving: list[Tab]) -> None:
         """Close tabs at once. The active one hands over to the nearest left, the next first."""

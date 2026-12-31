@@ -10,6 +10,7 @@ export function carryMeta(session) {
   const parts = [`on ${session.machine}`];
   if (session.opening) parts.push("opening…");
   else if (session.working) parts.push("working there now");
+  else if (session.paused) parts.push("paused mid-turn");
   return parts.join(" · ");
 }
 
@@ -21,6 +22,8 @@ export function carryHint(session) {
   }
   if (session.working) {
     lines.push(`Its agent is mid-turn on ${session.machine}: this opens it as of its last turn`);
+  } else if (session.paused) {
+    lines.push(`Paused as ${session.machine} closed: click, and its agent carries on here`);
   } else {
     lines.push(`Click to carry on here with what ${session.machine} saved`);
   }

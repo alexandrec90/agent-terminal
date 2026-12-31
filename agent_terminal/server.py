@@ -48,7 +48,9 @@ async def never_cached(_request: web.Request, response: web.StreamResponse) -> N
 
 WEB_ROOT = Path(__file__).parent / "web"
 HOST = "127.0.0.1"
-SHUTDOWN_TIMEOUT_SECONDS = 15
+# Holds `carry_rounds.PAUSE_SECONDS`, for the paused turns on their way to the other PCs, and
+# stays under `relaunch.EXIT_WAIT_SECONDS`, after which a restart gives up on this one.
+SHUTDOWN_TIMEOUT_SECONDS = 40
 # Asked from the window's own thread as it closes, which hangs while this waits.
 BUSY_QUERY_TIMEOUT_SECONDS = 2
 # These wait on a native dialog, on git, or on GitHub, for seconds or for as long as the

@@ -16,7 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from agent_terminal import attention, carry, carry_past, carry_store
+from agent_terminal import attention, carry, carry_past, carry_store, pausing
 from agent_terminal.carry import AHEAD, BEHIND, SAME, Carrier, CarryError, Entry, Known
 from agent_terminal.carry_rounds import POLL_SECONDS, CarryLinks, Rounds
 from agent_terminal.carry_shelf import Shelf
@@ -125,6 +125,7 @@ class CarrySync:
             "project_path": tab["project_path"],
             "updated_at": tab.get("updated_at") or tab["created_at"],
             "working": entry.session_id in self.shelf.working.get(entry.machine, set()),
+            "paused": carry.is_paused(entry),
             "left_behind": entry.left_behind,
             "here": Path(tab["project_path"]).is_dir(),
             "opening": entry.session_id in self._opening,
@@ -250,6 +251,8 @@ class CarrySync:
                 log.warning("no word on session %s: the store is slow", session_id)
         async with shelf.locks[session_id]:
             found = shelf.elsewhere(session_id)
+            if found is not None or shelf.at_work_elsewhere(session_id):
+                pausing.leave_to_other_pc(tab)
             if found is None or found[0] != AHEAD:
                 return
             await self._pick_up(tab, found[1], shelf.known[session_id])
@@ -267,6 +270,8 @@ class CarrySync:
         tab.title = entry.tab.get("title") or tab.title
         tab.updated_at = entry.tab.get("updated_at")
         tab.carried = tab.carried or cut
+        # Paused there in its turn: this start carries on with it, unless a third PC does.
+        tab.mid_turn = carry.is_paused(entry) and not self.shelf.at_work_elsewhere(entry.session_id)
         self._links.saved()
 
     def _say(self, tab: Tab, text: str) -> None:

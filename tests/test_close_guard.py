@@ -62,6 +62,10 @@ def test_one_busy_agent_is_named():
     assert "repo: Fix the bug" in message
 
 
+def test_the_user_is_told_which_agents_carry_on():
+    assert "Claude agents pause, and carry on by themselves" in close_message(["a"])
+
+
 def test_several_busy_agents_are_counted():
     assert close_message(["a", "b"]).startswith("2 agents are still running")
 

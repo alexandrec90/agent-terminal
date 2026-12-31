@@ -1,8 +1,8 @@
 """Ask before the window closes on agents in the middle of a turn.
 
-Closing ends every process. The tabs come back next launch, resumed, but a turn that was
-running is cut off where it stood, so a stray click on the window's "x" must not do that
-without asking.
+Closing ends every process. The tabs come back next launch, resumed, and a Claude turn that
+was running is carried on with (`pausing.py`), but its commands and subagents are stopped
+where they stood, so a stray click on the window's "x" must not do that without asking.
 """
 
 from __future__ import annotations
@@ -50,8 +50,8 @@ def close_message(busy: list[str] | None) -> str:
     return (
         f"{count} {noun} still running:\n\n"
         + "\n".join(lines)
-        + "\n\nClose anyway? Their current turn will be cut short; the tabs come back"
-        " next time."
+        + "\n\nClose anyway? Claude agents pause, and carry on by themselves when their tab"
+        " is next opened. Any other agent's turn is cut short."
     )
 
 

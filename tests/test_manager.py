@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from agent_terminal import close_guard, gitinfo, local_sessions, pausing
+from agent_terminal import close_guard, gitinfo, local_sessions
 from agent_terminal import manager as module
 from agent_terminal.attention import (
     FINISHED,
@@ -1251,31 +1251,6 @@ async def test_restore_resumes_a_session_with_a_transcript(rig):
     )
     await rig.hello()
     assert rig.processes[0].command().startswith("& 'claude' '--resume' 's1'")
-
-
-@run
-async def test_a_turn_cut_off_by_closing_is_carried_on_with_at_the_next_launch(rig, caplog):
-    caplog.set_level(logging.INFO, logger="agent_terminal.pausing")
-    project = rig.settings.claude_home / "projects" / "encoded"
-    project.mkdir(parents=True)
-    for name in ("busy", "resting"):
-        (project / f"{name}.jsonl").write_text("{}\n")
-    path = str(rig.repo)
-    tabs = [make_saved_tab(path, id=name, session_id=name) for name in ("busy", "resting")]
-    save_snapshot(rig.settings.state_file, Snapshot(tabs=tabs))
-    await rig.hello()
-    await rig.output("busy", status("working"))
-    await rig.output("resting", status("working") + status("done"))
-    await rig.manager.shutdown()
-    assert caplog.messages == [pausing.PAUSED_LINE % ("busy", "busy")]
-
-    sessions = LocalSessions(rig.spawn, rig.killed.append)
-    reopened = TabManager(rig.settings, rig.messages.append, rig.loop, sessions=sessions)
-    await reopened.handle({"type": "hello", "rows": 30, "cols": 100})
-    busy, resting = (process.command() for process in rig.processes[2:])
-    assert pausing.CARRY_ON_PROMPT in busy
-    assert resting.startswith("& 'claude' '--resume' 'resting';")
-    await reopened.shutdown()
 
 
 @run

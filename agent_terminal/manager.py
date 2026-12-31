@@ -415,4 +415,4 @@ class TabManager:
         else:
             await self.runner.close_all()
             await self.sessions.shutdown()
-        await self.carry.rounds.finish(paused=not keep_processes)  # last: it wants them ended
+        await self.carry.shelf.finish()  # last, as it may wait on the network

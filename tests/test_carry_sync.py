@@ -15,8 +15,7 @@ import pytest
 from two_pcs import DESK, LAPTOP, SESSION, TwoPcs
 
 from agent_terminal import carry_rounds, carry_shelf
-from agent_terminal.attention import BLOCKED, IDLE, WORKING
-from agent_terminal.carry import is_paused, tab_for
+from agent_terminal.attention import IDLE, WORKING
 from agent_terminal.carry_rounds import CarryLinks, Rounds, look
 from agent_terminal.carry_shelf import Shelf, heads, load_known, save_known
 from agent_terminal.carry_store import StoreError
@@ -460,119 +459,6 @@ def test_an_agent_mid_turn_is_not_saved_but_is_said_to_work(run):
         laptop = Pc(pcs, LAPTOP, [])
         await laptop.round()
         assert laptop.sync.rows()[0]["working"]
-
-    run(body)
-
-
-async def paused_at_the_desk(pcs: TwoPcs) -> tuple[Pc, Pc]:
-    """The desk's app closed on a working agent, and the laptop then opened."""
-    desk = Pc(pcs, DESK, [pcs.tab()])
-    await desk.round()
-    pcs.say("half a turn")
-    desk.tabs[0].mid_turn = True
-    desk.live.clear()
-    await desk.rounds.finish(paused=True)
-    pcs.go_to(LAPTOP)
-    laptop = Pc(pcs, LAPTOP, [])
-    await laptop.round()
-    return desk, laptop
-
-
-def test_a_turn_paused_as_the_app_closed_carries_on_at_another_pc(run):
-    async def body(pcs: TwoPcs) -> None:
-        desk, laptop = await paused_at_the_desk(pcs)
-        [row] = laptop.sync.rows()
-        assert row["paused"] and not row["working"]
-        await laptop.ask("carry_open", session_id=SESSION, version=row["version"])
-        [tab] = laptop.tabs
-        assert "half a turn" in pcs.transcript().read_text()
-        await laptop.sync.before_start(tab)
-        assert tab.mid_turn, "its start carries on with it"
-        laptop.live[tab.id].status = WORKING
-        await laptop.round()
-
-        pcs.go_to(DESK)
-        again = Pc(pcs, DESK, desk.tabs)
-        await again.sync.before_start(again.tabs[0])
-        assert not again.tabs[0].mid_turn, "the laptop is at work on it"
-
-        pcs.go_to(LAPTOP)
-        pcs.say("the rest of it")
-        tab.mid_turn = False
-        laptop.live[tab.id].status = IDLE
-        await laptop.round()
-        pcs.go_to(DESK)
-        desk.tabs[0].mid_turn = True
-        again = Pc(pcs, DESK, desk.tabs)
-        await again.sync.before_start(again.tabs[0])
-        assert "the rest of it" in pcs.transcript().read_text()
-        assert not again.tabs[0].mid_turn, "the laptop finished it"
-
-    run(body)
-
-
-def test_a_turn_paused_again_away_carries_on_back_here(run):
-    async def body(pcs: TwoPcs) -> None:
-        desk, laptop = await paused_at_the_desk(pcs)
-        [row] = laptop.sync.rows()
-        await laptop.ask("carry_open", session_id=SESSION, version=row["version"])
-        pcs.say("more of it")
-        await laptop.rounds.finish(paused=True)
-        pcs.go_to(DESK)
-        again = Pc(pcs, DESK, desk.tabs)
-        await again.sync.before_start(again.tabs[0])
-        assert "more of it" in pcs.transcript().read_text()
-        assert again.tabs[0].mid_turn
-
-    run(body)
-
-
-def test_a_tab_stopped_on_a_question_is_not_paused_while_its_app_runs(run):
-    async def body(pcs: TwoPcs) -> None:
-        desk = Pc(pcs, DESK, [pcs.tab(mid_turn=True)])
-        desk.live["t"].status = BLOCKED
-        await desk.round()
-        [entry] = desk.shelf.own_entries()
-        assert not is_paused(entry) and desk.tabs[0].mid_turn
-        paused = replace(entry, tab={**entry.tab, "mid_turn": True})
-        assert is_paused(paused) and tab_for(paused).mid_turn
-        assert not tab_for(replace(paused, closed=True)).mid_turn, "the user was done with it"
-
-    run(body)
-
-
-def test_a_close_that_pauses_nothing_or_cannot_send_in_time_still_ends(run, monkeypatch, caplog):
-    async def body(pcs: TwoPcs) -> None:
-        desk = Pc(pcs, DESK, [pcs.tab(mid_turn=True)])
-        saves = []
-
-        async def never() -> None:
-            saves.append(1)
-            await asyncio.Event().wait()
-
-        monkeypatch.setattr(carry_rounds, "PAUSE_SECONDS", 0.01)
-        monkeypatch.setattr(desk.rounds, "save_paused", never)
-        await desk.rounds.finish(paused=True)
-        assert saves == [], "it never read the others: there may be no store"
-        await desk.shelf.read()
-        await desk.rounds.finish(paused=False)
-        assert saves == [], "a restart keeps its agents at work"
-        await desk.rounds.finish(paused=True)
-        assert saves and "before every paused turn was left" in caplog.text
-
-    run(body)
-
-
-def test_paused_turns_stop_at_a_store_that_cannot_be_reached(run):
-    async def body(pcs: TwoPcs) -> None:
-        tabs = [pcs.tab(mid_turn=True), pcs.tab("u", mid_turn=True)]
-        store = SwitchedStore(pcs.store)
-        desk = Pc(pcs, DESK, tabs, store=store)
-        store.on = True
-        await desk.shelf.read()
-        store.on = False
-        await desk.rounds.finish(paused=True)
-        assert desk.shelf.problem and desk.shelf.known == {}
 
     run(body)
 

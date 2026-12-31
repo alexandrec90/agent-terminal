@@ -49,9 +49,6 @@ class Tab:
     # This app cut its worktree here, for a session taken up from another PC (`carry.py`),
     # and locked it until the tab closes.
     carried: bool = False
-    # Its Claude is in the middle of a turn, or was when its process ended: the next start
-    # carries on with it (`pausing.py`).
-    mid_turn: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

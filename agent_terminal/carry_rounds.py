@@ -11,11 +11,11 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from agent_terminal import agents, attention, carry, pausing
+from agent_terminal import agents, attention, carry
 from agent_terminal.carry import Carrier
 from agent_terminal.carry_shelf import Shelf
 from agent_terminal.gitinfo import GitError
@@ -33,8 +33,6 @@ QUIET_CHECK_SECONDS = 600.0
 SWEEP_SECONDS = 3600.0
 # How often sessions with no tab are looked for.
 PAST_LOOK_SECONDS = 3600.0
-# How long the app's close waits to leave the turns it paused for the other PCs.
-PAUSE_SECONDS = 20.0
 
 # A transcript's size and date.
 Look = tuple[int, int]
@@ -91,7 +89,6 @@ class Rounds:
         self._shelf = shelf
         self._carrier = carrier
         self._claude_home = claude_home
-        self._tabs = links.tabs
         self._live = links.live
         self._active_id = links.active_id
         self._close = links.close
@@ -194,34 +191,8 @@ class Rounds:
         wait = POLL_SECONDS if tab.id == self._active_id() else QUIET_CHECK_SECONDS
         return last is None or last[0] != seen or now - last[1] >= wait
 
-    async def finish(self, paused: bool) -> None:
-        """As the app closes, its agents ended if it `paused` them: leave the other PCs the
-        turns that cut off, and this PC's last index. Nothing, if the store was never read:
-        there is none, or it cannot be reached."""
-        if paused:
-            pausing.log_paused(self._tabs())
-        if self._shelf.problem or self._shelf.read_at == float("-inf"):
-            return
-        if paused:
-            try:
-                await asyncio.wait_for(self.save_paused(), PAUSE_SECONDS)
-            except TimeoutError:
-                log.warning("closed before every paused turn was left for the other PCs")
-        await self._shelf.finish()
-
-    async def save_paused(self) -> None:
-        """Save the tabs whose turn the app's close cut off, their agents now ended, for
-        whichever PC opens them next to carry on with."""
-        for tab in [tab for tab in self._tabs() if tab.mid_turn and carry.can_carry(tab)]:
-            if not await self._save(tab, paused=True):
-                return
-            log.info("left session %s, paused, for the other PCs", tab.session_id)
-
-    async def _save(self, tab: Tab, paused: bool = False) -> bool:
-        """Save one tab. False if the store cannot be reached, so the rest would fail too.
-        Only one `paused` is to be carried on with: a tab open here is this PC's to go on
-        with, even one stopped on a question."""
-        tab = replace(tab, mid_turn=paused)
+    async def _save(self, tab: Tab) -> bool:
+        """Save one tab. False if the store cannot be reached, so the rest would fail too."""
         session_id = str(tab.session_id)
         async with self._shelf.locks[session_id]:
             known = self._shelf.known.get(session_id)

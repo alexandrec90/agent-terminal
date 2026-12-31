@@ -46,7 +46,6 @@ TAB_FIELDS = (
     "title",
     "updated_at",
     "local_client",
-    "mid_turn",
 )
 MAX_ANCESTRY = 300
 
@@ -212,16 +211,9 @@ def short_name(machine: str) -> str:
     return machine.removeprefix("DESKTOP-").removeprefix("LAPTOP-")
 
 
-def is_paused(entry: Entry) -> bool:
-    """Whether the app closed there in the middle of its turn, for the next PC to carry on
-    with. Not once its tab was closed: the user was done with it."""
-    return bool(entry.tab.get("mid_turn")) and not entry.closed
-
-
 def tab_for(entry: Entry) -> Tab:
     """A new tab on this PC for a session taken up here."""
-    known = {**entry.tab, "mid_turn": is_paused(entry)}
-    return tab_from_dict({"id": uuid.uuid4().hex, "session_id": entry.session_id, **known})
+    return tab_from_dict({"id": uuid.uuid4().hex, "session_id": entry.session_id, **entry.tab})
 
 
 def _side_folder(transcript: Path) -> Path:

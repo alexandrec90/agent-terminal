@@ -1,0 +1,21 @@
+# An acceptance check (devkit's `scripts/acceptance.py`, `.claude/rules/local-e2e.md`).
+#
+# The app logs each turn it cuts off as it closes, each it tells its agent to carry on with
+# at the next start, whichever PC paused it, and when that agent is at work again.
+
+request = "If I have to leave while agents are still running - can they be paused and auto resume next time tab is loaded? It could also be loaded on any PC. I could start work on PC1, close agent terminal, then open PC2 and resume that session there."
+symptom = "2026-12-30: closing the app cut an agent's turn short, its tab came back idle, and another PC got the session only as of its last finished turn."
+asked = "2026-12-30"
+on = "alex-pc"
+# Nothing to judge until the owner closes the app on a working agent and opens its tab again.
+case = "paused_turns_reopened"
+
+run = [
+  '"{python}" "{checkout}\checks\paused_turns.py" "{home}\AppData\Local\AgentTerminal\agent-terminal.log"',
+]
+
+[measure.paused_turns_reopened]
+min = 1
+
+[measure.left_idle]
+max = 0

@@ -152,6 +152,10 @@ class Shelf:
         state = next((state for state in (DIVERGED, AHEAD) if state in found), None)
         return (state, found[state]) if state else None
 
+    def at_work_elsewhere(self, session_id: str) -> bool:
+        """Whether an agent was mid-turn in the session on another PC when last read."""
+        return any(session_id in working for working in self.working.values())
+
     def _done_with(self, session_id: str) -> bool:
         """Whether this PC had all that the others have of a session. With no tab here, the
         user closed it here, and a tab another PC still has says nothing new."""

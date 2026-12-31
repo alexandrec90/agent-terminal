@@ -46,6 +46,13 @@ Closing the window ends the agents and keeps the tabs: the next launch resumes e
 session, with its worktree, grey state and selected tab. **×** forgets a tab for good. It
 does not remove a worktree the session created, since that may hold work.
 
+**Leaving while agents work.** Close the window: it asks, then pauses every Claude agent
+that is mid-turn. The next launch resumes each one with a message telling it to check what
+was cut off and carry on, with nothing for you to type. A crash or a power cut is picked up
+the same way. What was running inside the turn (a command, a subagent) is stopped, not
+frozen, so the agent may run it again. One that was asking you something asks again. Other
+agents' tabs come back idle.
+
 ### Sleeping tabs
 
 A Claude tab left idle and out of view for 15 minutes goes to sleep: its agent is ended,
@@ -184,8 +191,13 @@ same paths on every PC.
 | a tab with *continued on …* | Click the chip, or just wake the tab: it picks up what the other PC did |
 | a tab with *also changed on …* | You went on with it in both places. Click the chip to open the other side as a second tab, in a worktree and branch of its own. Nothing is overwritten |
 
-A session is saved a few seconds after each turn ends, so shut a laptop once its agents
-have stopped. An agent cut off mid-turn arrives as of its last finished turn.
+A session is saved a few seconds after each turn ends, and once more as the app closes if
+its agent was mid-turn. That one is marked *paused mid-turn* on your other PCs: open it on
+any of them and its agent carries on there. Its first PC then leaves it alone while the
+other works, and picks up what was done. Closing takes up to 20 seconds more to send paused
+sessions, after the window has gone, so give a laptop that long before you shut its lid.
+One that was not sent in time, or whose PC crashed or lost power, arrives as of its last
+finished turn, and carries on by itself only on its own PC.
 
 A group's **+** lists the sessions your other PCs closed along with this one's, marked
 *on …*. While the app runs, each PC saves its Claude sessions of the last 30 days, one
@@ -302,6 +314,7 @@ agent_terminal/              the app
   runner.py                  a tab's process; pty_session.py is the pseudo-console
   sleeper.py                 putting idle tabs to sleep and waking them
   rest.py                    whether a session can be ended now and resumed later
+  pausing.py                 carrying on with a turn the app's close cut off
   processes.py               what is running under an agent
   sessions.py                where a tab's process lives: here, or in the session host
   host.py                    the session host, which outlives the window

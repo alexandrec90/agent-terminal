@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from agent_terminal import agents, attention, local_models, trust
+from agent_terminal import agents, attention, local_models, pausing, trust
 from agent_terminal.attention import OscScanner, Presence
 from agent_terminal.codex_sessions import CodexSessionFinder
 from agent_terminal.local_models import ModelsHealth
@@ -109,6 +109,8 @@ class LiveTab:
     quiet_timer: asyncio.TimerHandle | None = None
     # A local tab's: the router's name for the backend that answered at its start.
     backend: str = ""
+    # Resumed with the message to carry on with a paused turn, and not at work on it yet.
+    carrying_on: bool = False
 
 
 def state_of(live: LiveTab) -> dict[str, Any]:
@@ -181,7 +183,9 @@ def note_screen(
 
 
 def _settle(live: LiveTab, before: tuple[object, ...]) -> bool:
-    """Whether the tab changed since `before` (`_seen`), dating the change."""
+    """Whether the tab changed since `before` (`_seen`), dating the change and noting
+    whether its agent is now mid-turn."""
+    pausing.note_state(live)
     changed = before != _seen(live)
     # Only once the user has typed here: a restored session settling, or Codex saying
     # `working` on every start, is the app's doing and not news.
@@ -246,8 +250,11 @@ def first_launch(settings: Settings, live: LiveTab, prompt: str | None = None) -
     """The tab's start, or the step before it. `claude -w` in a folder not yet trusted
     exits instead of asking, so Claude runs plain to ask and `TabRunner._reopen` follows."""
     tab = live.tab
-    launch = agents.launch_for(tab, settings, prompt)
-    if launch.resumes or _is_trusted(settings, tab, launch.cwd):
+    launch = agents.launch_for(tab, settings, prompt or pausing.prompt_for(tab))
+    if launch.resumes:
+        pausing.note_start(live)
+        return launch
+    if _is_trusted(settings, tab, launch.cwd):
         return launch
     live.awaiting_trust = True
     if agents.speaks_claude(tab) and launch.makes_worktree:
